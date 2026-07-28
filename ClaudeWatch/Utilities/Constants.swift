@@ -3,6 +3,17 @@ import Foundation
 enum AppConstants {
     static let defaultPollingIntervalMinutes = 5
     static let detailWindowID = "detail-window"
+
+    /// Single source of truth for where usage history lives, so the store, its recovery archives
+    /// and the plain-text snapshots beside it can never drift to different directories.
+    static var storeDirectory: URL {
+        URL.applicationSupportDirectory.appending(path: "ClaudeWatch")
+    }
+
+    static var storeURL: URL {
+        storeDirectory.appending(path: "ClaudeWatch.store")
+    }
+
     /// Days of daily-usage history to retain; `nil` keeps all history forever. ClaudeWatch's
     /// store is the only long-term record — Claude Code deletes old session logs after ~6 weeks —
     /// so we never age-prune by default and let history accumulate beyond the logs' lifetime.

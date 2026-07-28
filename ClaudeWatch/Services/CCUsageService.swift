@@ -2,10 +2,14 @@ import Foundation
 
 enum CCUsageError: Error, LocalizedError {
     case parsingFailure(String)
+    case logDirectoryUnreadable
+    case noLogFilesFound
 
     var errorDescription: String? {
         switch self {
         case .parsingFailure(let msg): return "Parsing failed: \(msg)"
+        case .logDirectoryUnreadable: return "Could not read ~/.claude/projects — usage history kept, not updated."
+        case .noLogFilesFound: return "No Claude logs found — usage history kept, not updated."
         }
     }
 }

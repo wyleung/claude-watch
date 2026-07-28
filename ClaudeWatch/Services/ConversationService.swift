@@ -130,6 +130,21 @@ actor ConversationService {
         seenKeys: Set<String>,
         sinceDay: String
     ) async -> IngestResult {
+        guard let logFiles = findProjectJSONLFiles() else {
+            // Enumeration failed — the directory is missing, unreadable, or on a volume that is
+            // not mounted yet. That is emphatically not "no usage happened": reporting an empty
+            // but successful result would let the caller garbage-collect every cursor, and the
+            // poll after that would see no cursors and rebuild history from nothing.
+            return IngestResult(
+                changedDayAggregates: [:],
+                updatedCursors: [:],
+                presentPaths: [],
+                newSeenKeys: [],
+                needsFullRebuild: false,
+                enumerationFailed: true
+            )
+        }
+
         var dayTotals = existingDayTotals
         var seen = seenKeys
         var newKeys: [SeenKeyRecord] = []
@@ -138,14 +153,19 @@ actor ConversationService {
         var changedDays: Set<String> = []
         var needsFullRebuild = false
 
-        for fileURL in findProjectJSONLFiles() {
+        for fileURL in logFiles {
             let path = fileURL.path
             presentPaths.insert(path)
 
             // The enumerator prefetched these keys, so this reads cached values, not a new syscall.
-            let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-            let size = values?.fileSize ?? 0
-            let mtime = values?.contentModificationDate ?? .distantPast
+            // A *failed* stat must never be treated as a zero-byte file: `0 < cursor.byteOffset`
+            // would read as truncation and force a full rebuild of every day. Skip the file
+            // instead, leaving its cursor untouched for the next pass.
+            guard let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+                  let size = values.fileSize,
+                  let mtime = values.contentModificationDate else {
+                continue
+            }
 
             let cursor = existingCursors[path]
 
@@ -210,9 +230,11 @@ actor ConversationService {
             updatedCursors: updatedCursors,
             presentPaths: presentPaths,
             newSeenKeys: newKeys,
-            needsFullRebuild: needsFullRebuild
+            needsFullRebuild: needsFullRebuild,
+            enumerationFailed: false
         )
     }
+
 
     /// Reads complete lines appended past `offset`, folding new usage into `dayTotals`.
     ///
@@ -473,7 +495,11 @@ actor ConversationService {
 
     /// Enumerates `.jsonl` files under `~/.claude/projects` only — the conversation logs that
     /// carry usage data. Narrower (and faster) than `findJSONLFiles`, which walks all of `~/.claude`.
-    private func findProjectJSONLFiles() -> [URL] {
+    ///
+    /// Returns `nil` when the directory itself could not be enumerated, which callers must treat
+    /// as an error rather than as an empty result — the two are indistinguishable otherwise, and
+    /// mistaking one for the other is what makes history-destroying rebuilds possible.
+    private func findProjectJSONLFiles() -> [URL]? {
         let fm = FileManager.default
         var files: [URL] = []
 
@@ -482,7 +508,7 @@ actor ConversationService {
             includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey],
             options: [.skipsHiddenFiles]
         ) else {
-            return []
+            return nil
         }
 
         for case let fileURL as URL in enumerator {

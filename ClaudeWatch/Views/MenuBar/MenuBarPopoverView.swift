@@ -3,6 +3,7 @@ import SwiftData
 
 struct MenuBarPopoverView: View {
     let pollingService: PollingService
+    var storageMode: StorageMode = .persistent
     @Query(sort: \DailyUsage.date, order: .reverse) private var allUsage: [DailyUsage]
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
@@ -47,6 +48,14 @@ struct MenuBarPopoverView: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
+            }
+
+            if let storageWarning = storageMode.warning {
+                Divider()
+                Label(storageWarning, systemImage: "externaldrive.badge.exclamationmark")
+                    .foregroundStyle(.orange)
+                    .font(.caption)
+                    .lineLimit(4)
             }
 
             if let error = pollingService.lastError {

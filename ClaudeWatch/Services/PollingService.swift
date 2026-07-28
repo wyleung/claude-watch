@@ -129,18 +129,35 @@ final class PollingService {
         // earlier, pre-cursor layout, whose day rows would otherwise be added to a full re-parse.
         let fullParse = cursorRows.isEmpty
 
+        // An incremental pass must not re-read days whose dedup keys have already been pruned.
+        // Resuming or forking a session copies old entries — original timestamps and ids — into a
+        // new file; with no surviving key to match, they would be added a second time on top of a
+        // day total that is already complete. Days below the key horizon are sealed. A full parse
+        // is exempt: it recomputes from empty, so there is nothing to double-count against.
+        let firstPassSince = fullParse ? sinceDay : max(sinceDay, seenKeyPruneDay)
+
         var result = await ccUsageService.ingestIncremental(
             existingCursors: cursorMap,
             existingDayTotals: fullParse ? [:] : dayTotals,
             seenKeys: fullParse ? [] : seenSet,
-            sinceDay: sinceDay
+            sinceDay: firstPassSince
         )
 
+        // Abort before touching a single row if the logs could not be read. Pruning or rebuilding
+        // on the strength of a failed read is precisely how two polls can erase months of history.
+        if result.enumerationFailed { throw CCUsageError.logDirectoryUnreadable }
+        guard !result.presentPaths.isEmpty else { throw CCUsageError.noLogFilesFound }
+
         if result.needsFullRebuild || fullParse {
-            // Rebuild path: wipe derived rows in their own transaction so re-inserting the same
-            // #Unique keys can't collide with the rows being deleted. (For a truly fresh store
-            // these loops delete nothing.)
-            for d in dayRows { context.delete(d) }
+            // Rebuild path. Only the derived *ingest state* is cleared — cursors and dedup keys,
+            // both cheaply reconstructed from the logs — in their own transaction so re-inserting
+            // the same #Unique keys can't collide with the rows being deleted.
+            //
+            // Day rows are deliberately left in place. A rebuild can only see the logs still on
+            // disk, and Claude Code deletes those after `cleanupPeriodDays`, so days below the
+            // recoverable floor exist nowhere else in the world. apply() upserts every day the
+            // logs can account for, which means the days absent from the result are exactly the
+            // days that must survive untouched.
             for c in cursorRows { context.delete(c) }
             for s in seenRows { context.delete(s) }
             try context.save()
@@ -154,10 +171,9 @@ final class PollingService {
                     seenKeys: [],
                     sinceDay: sinceDay
                 )
+                if result.enumerationFailed { throw CCUsageError.logDirectoryUnreadable }
             }
-            // Every row is now freshly created, in-window, and for a present file — nothing to
-            // prune or garbage-collect.
-            try apply(result, context: context)
+            try apply(result, context: context, isRebuild: true)
         } else {
             try apply(result, context: context)
 
@@ -175,24 +191,87 @@ final class PollingService {
                 context.delete(s)
             }
             // Garbage-collect cursors for log files that have since been deleted/cleaned up.
-            for c in cursorRows where !result.presentPaths.contains(c.path) {
+            // Confirm absence on disk too: presentPaths reflects a single enumeration, and a
+            // cursor is the only thing stopping a surviving file from being re-read from byte 0.
+            let fileManager = FileManager.default
+            for c in cursorRows
+            where !result.presentPaths.contains(c.path) && !fileManager.fileExists(atPath: c.path) {
                 context.delete(c)
             }
         }
 
         try context.save()
+
+        // Mirror the committed history to a plain-text sidecar. Cheap insurance: that file stays
+        // readable even in the cases where SwiftData refuses to open the store at all.
+        writeSnapshot(context: context, today: dayFormatter.string(from: now))
+    }
+
+    /// Copies every stored day into a dated JSONL snapshot beside the store.
+    private func writeSnapshot(context: ModelContext, today: String) {
+        guard let rows = try? context.fetch(FetchDescriptor<DailyUsage>()) else { return }
+
+        let days = rows.map { row in
+            HistorySnapshotService.DaySnapshot(
+                date: row.date,
+                inputTokens: row.inputTokens,
+                outputTokens: row.outputTokens,
+                cacheCreationTokens: row.cacheCreationTokens,
+                cacheReadTokens: row.cacheReadTokens,
+                totalTokens: row.totalTokens,
+                totalCost: row.totalCost,
+                models: row.modelBreakdowns.map { model in
+                    HistorySnapshotService.ModelSnapshot(
+                        modelName: model.modelName,
+                        inputTokens: model.inputTokens,
+                        outputTokens: model.outputTokens,
+                        cacheCreationTokens: model.cacheCreationTokens,
+                        cacheCreation1hTokens: model.cacheCreation1hTokens,
+                        cacheReadTokens: model.cacheReadTokens,
+                        cost: model.cost
+                    )
+                }
+            )
+        }
+
+        HistorySnapshotService.write(
+            days: days,
+            storeDirectory: AppConstants.storeDirectory,
+            today: today
+        )
     }
 
     /// Applies one ingest result: upserts changed days, advances cursors, persists new dedup keys.
-    private func apply(_ result: IngestResult, context: ModelContext) throws {
+    ///
+    /// On a rebuild, a stored day is only overwritten when the recomputed totals are at least as
+    /// large as what is already there. A rebuild sees only the logs still on disk, so a day whose
+    /// transcripts have been partly cleaned up recomputes *smaller* than the truth — and for those
+    /// days the stored row is the only surviving record. Never trade it down.
+    private func apply(_ result: IngestResult, context: ModelContext, isRebuild: Bool = false) throws {
         for (date, models) in result.changedDayAggregates {
+            // Totals are summed before any mutation so the preservation check below can compare
+            // against the stored row while it is still intact.
+            var input = 0, output = 0, cacheCreate = 0, cacheRead = 0, cost = 0.0
+            for m in models {
+                input += m.inputTokens
+                output += m.outputTokens
+                cacheCreate += m.cacheCreationTokens
+                cacheRead += m.cacheReadTokens
+                cost += m.cost
+            }
+            let total = input + output + cacheCreate + cacheRead
+
             let targetDate = date
             let descriptor = FetchDescriptor<DailyUsage>(
                 predicate: #Predicate { $0.date == targetDate }
             )
+            let existing = try context.fetch(descriptor).first
+
+            if isRebuild, let existing, total < existing.totalTokens { continue }
+
             let usage: DailyUsage
-            if let found = try context.fetch(descriptor).first {
-                usage = found
+            if let existing {
+                usage = existing
                 for mb in usage.modelBreakdowns { context.delete(mb) }
                 usage.modelBreakdowns = []
             } else {
@@ -203,7 +282,6 @@ final class PollingService {
                 context.insert(usage)
             }
 
-            var input = 0, output = 0, cacheCreate = 0, cacheRead = 0, cost = 0.0
             for m in models {
                 usage.modelBreakdowns.append(ModelUsage(
                     modelName: m.modelName,
@@ -214,17 +292,12 @@ final class PollingService {
                     cost: m.cost,
                     cacheCreation1hTokens: m.cacheCreation1hTokens
                 ))
-                input += m.inputTokens
-                output += m.outputTokens
-                cacheCreate += m.cacheCreationTokens
-                cacheRead += m.cacheReadTokens
-                cost += m.cost
             }
             usage.inputTokens = input
             usage.outputTokens = output
             usage.cacheCreationTokens = cacheCreate
             usage.cacheReadTokens = cacheRead
-            usage.totalTokens = input + output + cacheCreate + cacheRead
+            usage.totalTokens = total
             usage.totalCost = cost
             usage.lastUpdated = Date()
         }

@@ -59,7 +59,12 @@ struct IngestResult: Sendable {
     /// Dedup keys discovered this pass that must be persisted.
     var newSeenKeys: [SeenKeyRecord]
 
-    /// True if a tracked file shrank (truncation/rewrite): the caller must wipe and rebuild,
-    /// since a file's prior contribution to day totals cannot be cheaply subtracted.
+    /// True if a tracked file shrank (truncation/rewrite): the caller must recompute day totals
+    /// from scratch, since a file's prior contribution cannot be cheaply subtracted.
     var needsFullRebuild: Bool
+
+    /// True if the log directory could not be enumerated at all. The rest of this result is
+    /// meaningless in that case and the caller must abort the pass without pruning anything —
+    /// an empty `presentPaths` would otherwise be read as "every log file is gone".
+    var enumerationFailed: Bool
 }
