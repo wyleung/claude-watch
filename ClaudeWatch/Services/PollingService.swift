@@ -18,6 +18,12 @@ final class PollingService {
     init(ccUsageService: CCUsageService, modelContainer: ModelContainer) {
         self.ccUsageService = ccUsageService
         self.modelContainer = modelContainer
+        // SettingsView persists the interval through @AppStorage, but nothing read it back, so
+        // every launch silently reverted to the 5-minute default.
+        let stored = UserDefaults.standard.integer(forKey: "pollingInterval")
+        if stored > 0 {
+            self.pollingIntervalMinutes = stored
+        }
     }
 
     func startPolling() {

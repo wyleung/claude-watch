@@ -265,7 +265,12 @@ actor ConversationService {
         let decoder = JSONDecoder()
         let isoFormatter = ISO8601DateFormatter()
         isoFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        // Pinned to match the day keys PollingService generates. Left unpinned, a non-Gregorian
+        // system calendar would format the same instant into a different day string, and the day
+        // key is what every stored row is identified by.
         let dateFormatter = DateFormatter()
+        dateFormatter.locale = Locale(identifier: "en_US_POSIX")
+        dateFormatter.calendar = Calendar(identifier: .gregorian)
         dateFormatter.dateFormat = "yyyy-MM-dd"
 
         for lineSlice in block.split(separator: 0x0A, omittingEmptySubsequences: true) {
