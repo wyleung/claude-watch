@@ -12,6 +12,16 @@ actor PricingService {
     /// How often to refresh pricing (24 hours)
     private let refreshInterval: TimeInterval = 24 * 60 * 60
 
+    private var lastFailedAttempt: Date?
+
+    /// How long to wait before retrying after a failed refresh.
+    ///
+    /// Without a backoff, a failed fetch leaves `lastFetch` stale — and the bundled fallback sets
+    /// it to `distantPast` — so the staleness check fires again on the very next call. Since
+    /// `calculateCost` asks for pricing once per model per day per session, one offline poll would
+    /// otherwise attempt the 1.7 MB download thousands of times and stall the whole ingest.
+    private let failureBackoff: TimeInterval = 15 * 60
+
     init() {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let appDir = appSupport.appendingPathComponent("ClaudeWatch", isDirectory: true)
@@ -20,6 +30,15 @@ actor PricingService {
         try? FileManager.default.createDirectory(at: appDir, withIntermediateDirectories: true)
 
         self.cacheURL = appDir.appendingPathComponent("pricing.json")
+    }
+
+    /// Starts from a fixed table and never refreshes, so tests get deterministic costs without
+    /// touching the network or the on-disk pricing cache.
+    init(fixedPricing: [String: ModelPricing]) {
+        self.cacheURL = URL(fileURLWithPath: "/dev/null")
+        self.pricing = fixedPricing
+        // Far-future stamp keeps the staleness check from ever firing.
+        self.lastFetch = .distantFuture
     }
 
     // MARK: - Public API
@@ -38,9 +57,16 @@ actor PricingService {
 
         // Fetch fresh in background if stale
         if lastFetch == nil || Date().timeIntervalSince(lastFetch!) >= refreshInterval {
+            if let lastFailedAttempt, Date().timeIntervalSince(lastFailedAttempt) < failureBackoff {
+                // Still backing off from a failure. Serve whatever we have rather than retrying.
+                if pricing.isEmpty { loadBundledFallback() }
+                return pricing
+            }
             do {
                 try await fetchFromLiteLLM()
+                lastFailedAttempt = nil
             } catch {
+                lastFailedAttempt = Date()
                 // If fetch fails but we have cached data, use it
                 if !pricing.isEmpty {
                     print("Failed to fetch pricing, using cache: \(error)")

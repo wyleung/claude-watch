@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Display data for session breakdown, convertible from both CCSessionEntry and SessionUsage.
+/// Display data for one session row, projected from the stored `SessionUsage`.
 struct SessionDisplayData: Identifiable {
     let id: String
     let displayName: String
@@ -11,18 +11,6 @@ struct SessionDisplayData: Identifiable {
     let totalTokens: Int
     let totalCost: Double
     let modelsUsed: [String]
-
-    init(from entry: CCSessionEntry) {
-        self.id = entry.sessionId
-        self.displayName = entry.displayName
-        self.inputTokens = entry.inputTokens
-        self.outputTokens = entry.outputTokens
-        self.cacheCreationTokens = entry.cacheCreationTokens
-        self.cacheReadTokens = entry.cacheReadTokens
-        self.totalTokens = entry.totalTokens
-        self.totalCost = entry.totalCost
-        self.modelsUsed = entry.modelsUsed
-    }
 
     init(from usage: SessionUsage) {
         self.id = usage.sessionId

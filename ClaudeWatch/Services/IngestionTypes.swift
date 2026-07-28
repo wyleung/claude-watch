@@ -21,6 +21,42 @@ struct ModelTokenTotals: Sendable {
     var cacheReadTokens = 0
 }
 
+/// Running token totals for one hour of one day.
+struct HourTokenTotals: Sendable {
+    var inputTokens = 0
+    var outputTokens = 0
+    var cacheCreationTokens = 0
+    var cacheReadTokens = 0
+}
+
+/// Running totals for one session within one day.
+///
+/// Keyed per-day rather than per-session-overall: a session that runs past midnight contributes to
+/// both days, which is how the daily rows are built and what the day detail view expects to show.
+struct SessionTokenTotals: Sendable {
+    var projectPath: String?
+    /// ISO-8601 timestamp of the newest entry seen. Same-format timestamps order correctly as
+    /// strings, so this avoids re-parsing dates just to keep a maximum.
+    var lastActivity: String = ""
+    var perModel: [String: ModelTokenTotals] = [:]
+}
+
+/// The store's cumulative state, fed into an ingest pass so newly-read bytes fold into it.
+///
+/// Bundled rather than passed as separate dictionaries because they all have to describe the same
+/// set of days consistently — splitting them into parallel parameters made it easy to seed one and
+/// forget another, which silently double-counts or drops a day.
+struct IngestState: Sendable {
+    var cursors: [String: FileCursor] = [:]
+    var dayModels: [String: [String: ModelTokenTotals]] = [:]
+    var dayHours: [String: [Int: HourTokenTotals]] = [:]
+    /// Deliberately *not* seeded from the store. Session rows keep only aggregate tokens, not the
+    /// per-model split needed to re-price them, so sessions accumulate as deltas instead — costs
+    /// are linear in token counts, which makes adding a pass's contribution exact.
+    var daySessions: [String: [String: SessionTokenTotals]] = [:]
+    var seenKeys: Set<String> = []
+}
+
 /// A fully-priced per-model aggregate for a day, ready to persist as a `ModelUsage` row.
 struct ModelAggregate: Sendable {
     var modelName: String
@@ -31,6 +67,32 @@ struct ModelAggregate: Sendable {
     var cacheCreation1hTokens: Int
     var cacheReadTokens: Int
     var cost: Double
+
+    var totalTokens: Int {
+        inputTokens + outputTokens + cacheCreationTokens + cacheReadTokens
+    }
+}
+
+/// Cumulative token totals for one hour, ready to persist as an `HourlyUsage` row.
+struct HourAggregate: Sendable {
+    var hour: Int
+    var inputTokens: Int
+    var outputTokens: Int
+    var cacheCreationTokens: Int
+    var cacheReadTokens: Int
+}
+
+/// One session's contribution from a single ingest pass, ready to fold into a `SessionUsage` row.
+struct SessionAggregate: Sendable {
+    var sessionId: String
+    var projectPath: String?
+    var lastActivity: String
+    var inputTokens: Int
+    var outputTokens: Int
+    var cacheCreationTokens: Int
+    var cacheReadTokens: Int
+    var cost: Double
+    var modelsUsed: [String]
 
     var totalTokens: Int {
         inputTokens + outputTokens + cacheCreationTokens + cacheReadTokens
@@ -48,6 +110,13 @@ struct IngestResult: Sendable {
     /// Full, recomputed per-model aggregates for every day that gained new entries.
     /// Keyed by `yyyy-MM-dd`. Days with no new data are absent (left untouched in the DB).
     var changedDayAggregates: [String: [ModelAggregate]]
+
+    /// Full, recomputed per-hour totals for every changed day. Replaces the day's stored hours.
+    var changedDayHours: [String: [HourAggregate]]
+
+    /// Per-session contributions from this pass only, for every changed day. Added to whatever is
+    /// already stored (or replacing it outright on a rebuild, where the pass sees everything).
+    var changedDaySessions: [String: [SessionAggregate]]
 
     /// New cursor positions for files that were read this pass, keyed by absolute path.
     var updatedCursors: [String: FileCursor]
@@ -67,4 +136,17 @@ struct IngestResult: Sendable {
     /// meaningless in that case and the caller must abort the pass without pruning anything —
     /// an empty `presentPaths` would otherwise be read as "every log file is gone".
     var enumerationFailed: Bool
+
+    static func failedEnumeration() -> IngestResult {
+        IngestResult(
+            changedDayAggregates: [:],
+            changedDayHours: [:],
+            changedDaySessions: [:],
+            updatedCursors: [:],
+            presentPaths: [],
+            newSeenKeys: [],
+            needsFullRebuild: false,
+            enumerationFailed: true
+        )
+    }
 }

@@ -8,7 +8,6 @@ enum SidebarItem: Hashable {
 
 struct DetailWindowView: View {
     let pollingService: PollingService
-    let ccUsageService: CCUsageService
     @Query(sort: \DailyUsage.date, order: .reverse) private var allUsage: [DailyUsage]
     @State private var selectedItem: SidebarItem? = .overview
 
@@ -21,7 +20,7 @@ struct DetailWindowView: View {
                 OverviewView(allUsage: allUsage, selectedItem: $selectedItem)
             case .day(let date):
                 if let selected = allUsage.first(where: { $0.date == date }) {
-                    DayDetailView(usage: selected, ccUsageService: ccUsageService)
+                    DayDetailView(usage: selected)
                 } else {
                     ContentUnavailableView(
                         "No Data",

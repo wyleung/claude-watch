@@ -20,6 +20,9 @@ final class DailyUsage {
     @Relationship(deleteRule: .cascade, inverse: \SessionUsage.dailyUsage)
     var sessions: [SessionUsage]
 
+    @Relationship(deleteRule: .cascade, inverse: \HourlyUsage.dailyUsage)
+    var hourlyBreakdowns: [HourlyUsage]
+
     init(date: String, inputTokens: Int, outputTokens: Int,
          cacheCreationTokens: Int, cacheReadTokens: Int,
          totalTokens: Int, totalCost: Double) {
@@ -33,5 +36,6 @@ final class DailyUsage {
         self.lastUpdated = Date()
         self.modelBreakdowns = []
         self.sessions = []
+        self.hourlyBreakdowns = []
     }
 }

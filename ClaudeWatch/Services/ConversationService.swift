@@ -1,113 +1,18 @@
 import Foundation
 
-/// Aggregates conversation data by parsing ~/.claude conversation files.
+/// Aggregates Claude Code usage by incrementally parsing the JSONL transcripts under
+/// `~/.claude/projects`.
 actor ConversationService {
-    private let claudeDir: URL
     private let projectsDir: URL
     private let pricingService: PricingService
 
-    init(pricingService: PricingService = PricingService()) {
-        let claude = FileManager.default.homeDirectoryForCurrentUser
+    /// - Parameter claudeDirectory: root to read logs from. Overridable so tests can point the
+    ///   whole pipeline at a fixture directory instead of the real `~/.claude`.
+    init(claudeDirectory: URL? = nil, pricingService: PricingService = PricingService()) {
+        let claude = claudeDirectory ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".claude")
-        self.claudeDir = claude
         self.projectsDir = claude.appendingPathComponent("projects")
         self.pricingService = pricingService
-    }
-
-    // MARK: - Public Types
-
-    /// Represents token usage for a specific hour.
-    struct HourlyUsage: Identifiable {
-        let id = UUID()
-        let hour: Int // 0-23
-        let inputTokens: Int
-        let outputTokens: Int
-        let cacheCreationTokens: Int
-        let cacheReadTokens: Int
-
-        var totalTokens: Int {
-            inputTokens + outputTokens + cacheCreationTokens + cacheReadTokens
-        }
-    }
-
-    /// Represents daily usage with model breakdown.
-    struct DailyUsageData: Identifiable {
-        let id = UUID()
-        let date: String // yyyy-MM-dd
-        var inputTokens: Int
-        var outputTokens: Int
-        var cacheCreationTokens: Int
-        var cacheReadTokens: Int
-        var totalCost: Double
-        var modelBreakdowns: [ModelBreakdownData]
-
-        var totalTokens: Int {
-            inputTokens + outputTokens + cacheCreationTokens + cacheReadTokens
-        }
-    }
-
-    /// Represents per-model token breakdown.
-    struct ModelBreakdownData: Identifiable {
-        let id = UUID()
-        let modelName: String
-        var inputTokens: Int
-        var outputTokens: Int
-        var cacheCreationTokens: Int
-        var cacheReadTokens: Int
-        var cost: Double
-
-        var totalTokens: Int {
-            inputTokens + outputTokens + cacheCreationTokens + cacheReadTokens
-        }
-    }
-
-    /// Represents a session (billing window) with aggregated usage.
-    struct SessionData: Identifiable {
-        let id: String // sessionId
-        let projectPath: String
-        let displayName: String
-        var startTime: Date
-        var endTime: Date
-        var inputTokens: Int
-        var outputTokens: Int
-        var cacheCreationTokens: Int
-        var cacheReadTokens: Int
-        var totalCost: Double
-        var modelsUsed: Set<String>
-
-        var totalTokens: Int {
-            inputTokens + outputTokens + cacheCreationTokens + cacheReadTokens
-        }
-    }
-
-    /// Fetches hourly token usage for a specific date.
-    func fetchHourlyUsage(for date: Date) async -> [HourlyUsage] {
-        let calendar = Calendar.current
-        let targetDay = calendar.startOfDay(for: date)
-
-        // Find all JSONL files
-        let jsonlFiles = findJSONLFiles()
-
-        // Aggregate tokens by hour with deduplication
-        var hourlyData: [Int: (input: Int, output: Int, cacheCreate: Int, cacheRead: Int)] = [:]
-        for hour in 0..<24 {
-            hourlyData[hour] = (0, 0, 0, 0)
-        }
-        var seenKeys: Set<String> = []
-
-        for fileURL in jsonlFiles {
-            await parseFile(fileURL, targetDay: targetDay, into: &hourlyData, seenKeys: &seenKeys)
-        }
-
-        return hourlyData.map { hour, data in
-            HourlyUsage(
-                hour: hour,
-                inputTokens: data.input,
-                outputTokens: data.output,
-                cacheCreationTokens: data.cacheCreate,
-                cacheReadTokens: data.cacheRead
-            )
-        }.sorted { $0.hour < $1.hour }
     }
 
     // MARK: - Incremental Ingestion
@@ -120,33 +25,18 @@ actor ConversationService {
     /// and the newly-seen dedup keys. A first run (empty cursors) reads every file from offset 0.
     ///
     /// - Parameters:
-    ///   - existingCursors: prior ingest positions, keyed by absolute file path.
-    ///   - existingDayTotals: current cumulative per-day, per-model token totals from the DB.
-    ///   - seenKeys: every dedup key already counted (within the rolling window).
+    ///   - state: the store's cumulative state to fold newly-read bytes into.
     ///   - sinceDay: `yyyy-MM-dd` lower bound; entries older than this are ignored.
-    func ingest(
-        existingCursors: [String: FileCursor],
-        existingDayTotals: [String: [String: ModelTokenTotals]],
-        seenKeys: Set<String>,
-        sinceDay: String
-    ) async -> IngestResult {
+    func ingest(state initialState: IngestState, sinceDay: String) async -> IngestResult {
         guard let logFiles = findProjectJSONLFiles() else {
             // Enumeration failed — the directory is missing, unreadable, or on a volume that is
             // not mounted yet. That is emphatically not "no usage happened": reporting an empty
             // but successful result would let the caller garbage-collect every cursor, and the
             // poll after that would see no cursors and rebuild history from nothing.
-            return IngestResult(
-                changedDayAggregates: [:],
-                updatedCursors: [:],
-                presentPaths: [],
-                newSeenKeys: [],
-                needsFullRebuild: false,
-                enumerationFailed: true
-            )
+            return .failedEnumeration()
         }
 
-        var dayTotals = existingDayTotals
-        var seen = seenKeys
+        var state = initialState
         var newKeys: [SeenKeyRecord] = []
         var updatedCursors: [String: FileCursor] = [:]
         var presentPaths: Set<String> = []
@@ -167,7 +57,7 @@ actor ConversationService {
                 continue
             }
 
-            let cursor = existingCursors[path]
+            let cursor = state.cursors[path]
 
             // Unchanged since last pass — skip without opening the file.
             if let cursor, size == cursor.lastSize, mtime == cursor.lastModified {
@@ -188,45 +78,99 @@ actor ConversationService {
                 fileURL,
                 from: startOffset,
                 sinceDay: sinceDay,
-                seen: &seen,
+                state: &state,
                 newKeys: &newKeys,
-                dayTotals: &dayTotals,
                 changedDays: &changedDays
             )
             updatedCursors[path] = FileCursor(byteOffset: newOffset, lastSize: size, lastModified: mtime)
         }
 
-        // Re-price every day that changed, using its full cumulative per-model totals.
         var aggregates: [String: [ModelAggregate]] = [:]
+        var hourAggregates: [String: [HourAggregate]] = [:]
+        var sessionAggregates: [String: [SessionAggregate]] = [:]
+
         for day in changedDays {
-            guard let models = dayTotals[day] else { continue }
-            var list: [ModelAggregate] = []
-            for (modelName, totals) in models {
-                let cost = await pricingService.calculateCost(
-                    model: modelName,
-                    usage: TokenUsage(
+            // Re-price the day from its full cumulative per-model totals.
+            if let models = state.dayModels[day] {
+                var list: [ModelAggregate] = []
+                for (modelName, totals) in models {
+                    let cost = await pricingService.calculateCost(
+                        model: modelName,
+                        usage: TokenUsage(
+                            inputTokens: totals.inputTokens,
+                            outputTokens: totals.outputTokens,
+                            cacheCreationTokens: totals.cacheCreationTokens,
+                            cacheReadTokens: totals.cacheReadTokens,
+                            cacheCreation1hTokens: totals.cacheCreation1hTokens
+                        )
+                    )
+                    list.append(ModelAggregate(
+                        modelName: modelName,
                         inputTokens: totals.inputTokens,
                         outputTokens: totals.outputTokens,
                         cacheCreationTokens: totals.cacheCreationTokens,
+                        cacheCreation1hTokens: totals.cacheCreation1hTokens,
                         cacheReadTokens: totals.cacheReadTokens,
-                        cacheCreation1hTokens: totals.cacheCreation1hTokens
-                    )
-                )
-                list.append(ModelAggregate(
-                    modelName: modelName,
-                    inputTokens: totals.inputTokens,
-                    outputTokens: totals.outputTokens,
-                    cacheCreationTokens: totals.cacheCreationTokens,
-                    cacheCreation1hTokens: totals.cacheCreation1hTokens,
-                    cacheReadTokens: totals.cacheReadTokens,
-                    cost: cost
-                ))
+                        cost: cost
+                    ))
+                }
+                aggregates[day] = list
             }
-            aggregates[day] = list
+
+            if let hours = state.dayHours[day] {
+                hourAggregates[day] = hours
+                    .map { hour, totals in
+                        HourAggregate(
+                            hour: hour,
+                            inputTokens: totals.inputTokens,
+                            outputTokens: totals.outputTokens,
+                            cacheCreationTokens: totals.cacheCreationTokens,
+                            cacheReadTokens: totals.cacheReadTokens
+                        )
+                    }
+                    .sorted { $0.hour < $1.hour }
+            }
+
+            if let sessions = state.daySessions[day] {
+                var list: [SessionAggregate] = []
+                for (sessionId, session) in sessions {
+                    var input = 0, output = 0, cacheCreate = 0, cacheRead = 0, cost = 0.0
+                    for (modelName, totals) in session.perModel {
+                        input += totals.inputTokens
+                        output += totals.outputTokens
+                        cacheCreate += totals.cacheCreationTokens
+                        cacheRead += totals.cacheReadTokens
+                        cost += await pricingService.calculateCost(
+                            model: modelName,
+                            usage: TokenUsage(
+                                inputTokens: totals.inputTokens,
+                                outputTokens: totals.outputTokens,
+                                cacheCreationTokens: totals.cacheCreationTokens,
+                                cacheReadTokens: totals.cacheReadTokens,
+                                cacheCreation1hTokens: totals.cacheCreation1hTokens
+                            )
+                        )
+                    }
+                    list.append(SessionAggregate(
+                        sessionId: sessionId,
+                        projectPath: session.projectPath,
+                        lastActivity: session.lastActivity,
+                        inputTokens: input,
+                        outputTokens: output,
+                        cacheCreationTokens: cacheCreate,
+                        cacheReadTokens: cacheRead,
+                        cost: cost,
+                        modelsUsed: session.perModel.keys.sorted()
+                    ))
+                }
+                sessionAggregates[day] = list
+            }
         }
 
         return IngestResult(
             changedDayAggregates: aggregates,
+            changedDayHours: hourAggregates,
+            changedDaySessions: sessionAggregates,
             updatedCursors: updatedCursors,
             presentPaths: presentPaths,
             newSeenKeys: newKeys,
@@ -244,9 +188,8 @@ actor ConversationService {
         _ fileURL: URL,
         from offset: Int,
         sinceDay: String,
-        seen: inout Set<String>,
+        state: inout IngestState,
         newKeys: inout [SeenKeyRecord],
-        dayTotals: inout [String: [String: ModelTokenTotals]],
         changedDays: inout Set<String>
     ) -> Int {
         guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return offset }
@@ -272,6 +215,9 @@ actor ConversationService {
         dateFormatter.locale = Locale(identifier: "en_US_POSIX")
         dateFormatter.calendar = Calendar(identifier: .gregorian)
         dateFormatter.dateFormat = "yyyy-MM-dd"
+        // Same calendar the day string is derived from, so an entry's hour always belongs to the
+        // day it was bucketed into.
+        let calendar = Calendar(identifier: .gregorian)
 
         for lineSlice in block.split(separator: 0x0A, omittingEmptySubsequences: true) {
             guard let entry = try? decoder.decode(ParsedEntry.self, from: Data(lineSlice)),
@@ -291,215 +237,60 @@ actor ConversationService {
 
             // Deduplicate using messageId + requestId (only when both are present), matching ccusage.
             if let key = entry.dedupeKey {
-                if seen.contains(key) { continue }
-                seen.insert(key)
+                if state.seenKeys.contains(key) { continue }
+                state.seenKeys.insert(key)
                 newKeys.append(SeenKeyRecord(key: key, day: day))
             }
 
-            var models = dayTotals[day] ?? [:]
+            let input = usage.inputTokens ?? 0
+            let output = usage.outputTokens ?? 0
+            let cacheCreate = usage.cacheCreationInputTokens ?? 0
+            let cacheCreate1h = usage.cacheCreation1hTokens
+            let cacheRead = usage.cacheReadInputTokens ?? 0
+
+            var models = state.dayModels[day] ?? [:]
             var totals = models[model] ?? ModelTokenTotals()
-            totals.inputTokens += usage.inputTokens ?? 0
-            totals.outputTokens += usage.outputTokens ?? 0
-            totals.cacheCreationTokens += usage.cacheCreationInputTokens ?? 0
-            totals.cacheCreation1hTokens += usage.cacheCreation1hTokens
-            totals.cacheReadTokens += usage.cacheReadInputTokens ?? 0
+            totals.inputTokens += input
+            totals.outputTokens += output
+            totals.cacheCreationTokens += cacheCreate
+            totals.cacheCreation1hTokens += cacheCreate1h
+            totals.cacheReadTokens += cacheRead
             models[model] = totals
-            dayTotals[day] = models
+            state.dayModels[day] = models
+
+            let hour = calendar.component(.hour, from: date)
+            var hours = state.dayHours[day] ?? [:]
+            var hourTotals = hours[hour] ?? HourTokenTotals()
+            hourTotals.inputTokens += input
+            hourTotals.outputTokens += output
+            hourTotals.cacheCreationTokens += cacheCreate
+            hourTotals.cacheReadTokens += cacheRead
+            hours[hour] = hourTotals
+            state.dayHours[day] = hours
+
+            let sessionId = entry.sessionId ?? "unknown"
+            var sessions = state.daySessions[day] ?? [:]
+            var session = sessions[sessionId] ?? SessionTokenTotals()
+            if let cwd = entry.cwd, !cwd.isEmpty { session.projectPath = cwd }
+            if timestamp > session.lastActivity { session.lastActivity = timestamp }
+            var sessionModel = session.perModel[model] ?? ModelTokenTotals()
+            sessionModel.inputTokens += input
+            sessionModel.outputTokens += output
+            sessionModel.cacheCreationTokens += cacheCreate
+            sessionModel.cacheCreation1hTokens += cacheCreate1h
+            sessionModel.cacheReadTokens += cacheRead
+            session.perModel[model] = sessionModel
+            sessions[sessionId] = session
+            state.daySessions[day] = sessions
+
             changedDays.insert(day)
         }
 
         return offset + consumed
     }
 
-    // MARK: - Session Usage
-
-    /// Fetches session usage for a specific date using 5-hour billing windows.
-    func fetchSessionUsage(for date: Date) async -> [SessionData] {
-        let calendar = Calendar.current
-        let startOfDay = calendar.startOfDay(for: date)
-        let endOfDay = calendar.date(byAdding: .day, value: 1, to: startOfDay)!
-
-        let jsonlFiles = findJSONLFiles()
-        let allEntries = await parseAllEntries(from: jsonlFiles, since: startOfDay)
-
-        // Filter to entries for this day
-        let dayEntries = allEntries.filter { entry in
-            guard let timestamp = entry.parsedTimestamp else { return false }
-            return timestamp >= startOfDay && timestamp < endOfDay
-        }
-
-        // Group by session ID
-        var sessionMap: [String: [ParsedEntry]] = [:]
-        for entry in dayEntries {
-            let sessionId = entry.sessionId ?? "unknown"
-            sessionMap[sessionId, default: []].append(entry)
-        }
-
-        // Build session data
-        var sessions: [SessionData] = []
-
-        for (sessionId, entries) in sessionMap {
-            let sorted = entries.sorted { ($0.parsedTimestamp ?? .distantPast) < ($1.parsedTimestamp ?? .distantPast) }
-            guard let firstEntry = sorted.first,
-                  let firstTimestamp = firstEntry.parsedTimestamp,
-                  let lastTimestamp = sorted.last?.parsedTimestamp else {
-                continue
-            }
-
-            // Extract project path from file path or cwd
-            let projectPath = firstEntry.cwd ?? extractProjectPath(from: firstEntry)
-
-            var session = SessionData(
-                id: sessionId,
-                projectPath: projectPath,
-                displayName: formatDisplayName(projectPath),
-                startTime: firstTimestamp,
-                endTime: lastTimestamp,
-                inputTokens: 0,
-                outputTokens: 0,
-                cacheCreationTokens: 0,
-                cacheReadTokens: 0,
-                totalCost: 0,
-                modelsUsed: []
-            )
-
-            // Aggregate tokens per model within the session (skip synthetic internal ops).
-            var perModel: [String: ModelTokenTotals] = [:]
-            for entry in sorted {
-                let model = entry.message?.model ?? "unknown"
-                if model == "<synthetic>" { continue }
-                let usage = entry.message?.usage
-                var totals = perModel[model] ?? ModelTokenTotals()
-                totals.inputTokens += usage?.inputTokens ?? 0
-                totals.outputTokens += usage?.outputTokens ?? 0
-                totals.cacheCreationTokens += usage?.cacheCreationInputTokens ?? 0
-                totals.cacheCreation1hTokens += usage?.cacheCreation1hTokens ?? 0
-                totals.cacheReadTokens += usage?.cacheReadInputTokens ?? 0
-                perModel[model] = totals
-                session.modelsUsed.insert(model)
-            }
-
-            // Session token totals are the sum across models; cost prices each model on its own
-            // tokens (the previous code billed the whole session at one arbitrary model's rate).
-            for (model, totals) in perModel {
-                session.inputTokens += totals.inputTokens
-                session.outputTokens += totals.outputTokens
-                session.cacheCreationTokens += totals.cacheCreationTokens
-                session.cacheReadTokens += totals.cacheReadTokens
-                session.totalCost += await pricingService.calculateCost(
-                    model: model,
-                    usage: TokenUsage(
-                        inputTokens: totals.inputTokens,
-                        outputTokens: totals.outputTokens,
-                        cacheCreationTokens: totals.cacheCreationTokens,
-                        cacheReadTokens: totals.cacheReadTokens,
-                        cacheCreation1hTokens: totals.cacheCreation1hTokens
-                    )
-                )
-            }
-
-            sessions.append(session)
-        }
-
-        return sessions.sorted { $0.totalCost > $1.totalCost }
-    }
-
-    // MARK: - Helpers
-
-    private func extractProjectPath(from entry: ParsedEntry) -> String {
-        // Try to get from cwd first
-        if let cwd = entry.cwd, !cwd.isEmpty {
-            return cwd
-        }
-        return "Unknown Project"
-    }
-
-    private func formatDisplayName(_ path: String) -> String {
-        // Extract last path component for display
-        let url = URL(fileURLWithPath: path)
-        return url.lastPathComponent
-    }
-
-    // MARK: - Entry Parsing
-
-    private func parseAllEntries(from files: [URL], since: Date) async -> [ParsedEntry] {
-        var allEntries: [ParsedEntry] = []
-        var seenKeys: Set<String> = []
-        let isoFormatter = ISO8601DateFormatter()
-        isoFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-
-        for fileURL in files {
-            guard let data = try? Data(contentsOf: fileURL),
-                  let content = String(data: data, encoding: .utf8) else {
-                continue
-            }
-
-            let lines = content.components(separatedBy: .newlines)
-            let decoder = JSONDecoder()
-
-            for line in lines where !line.isEmpty {
-                guard let lineData = line.data(using: .utf8),
-                      var entry = try? decoder.decode(ParsedEntry.self, from: lineData) else {
-                    continue
-                }
-
-                // Only process assistant messages with usage data
-                guard entry.message?.usage != nil,
-                      let timestamp = entry.timestamp else {
-                    continue
-                }
-
-                // Parse timestamp
-                guard let parsedDate = isoFormatter.date(from: timestamp) else {
-                    continue
-                }
-
-                entry.parsedTimestamp = parsedDate
-
-                // Filter by date
-                guard parsedDate >= since else {
-                    continue
-                }
-
-                // Deduplicate using messageId + requestId (only when both are present)
-                if let key = entry.dedupeKey {
-                    if seenKeys.contains(key) {
-                        continue
-                    }
-                    seenKeys.insert(key)
-                }
-                // Entries without both IDs are never deduplicated (always counted)
-
-                allEntries.append(entry)
-            }
-        }
-
-        return allEntries
-    }
-
-    private func findJSONLFiles() -> [URL] {
-        let fm = FileManager.default
-        var files: [URL] = []
-
-        guard let enumerator = fm.enumerator(
-            at: claudeDir,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return []
-        }
-
-        for case let fileURL as URL in enumerator {
-            if fileURL.pathExtension == "jsonl" {
-                files.append(fileURL)
-            }
-        }
-
-        return files
-    }
-
     /// Enumerates `.jsonl` files under `~/.claude/projects` only — the conversation logs that
-    /// carry usage data. Narrower (and faster) than `findJSONLFiles`, which walks all of `~/.claude`.
+    /// carry usage data, rather than all of `~/.claude`.
     ///
     /// Returns `nil` when the directory itself could not be enumerated, which callers must treat
     /// as an error rather than as an empty result — the two are indistinguishable otherwise, and
@@ -525,90 +316,9 @@ actor ConversationService {
         return files
     }
 
-    private func parseFile(
-        _ fileURL: URL,
-        targetDay: Date,
-        into hourlyData: inout [Int: (input: Int, output: Int, cacheCreate: Int, cacheRead: Int)],
-        seenKeys: inout Set<String>
-    ) async {
-        let calendar = Calendar.current
-
-        guard let data = try? Data(contentsOf: fileURL),
-              let content = String(data: data, encoding: .utf8) else {
-            return
-        }
-
-        let lines = content.components(separatedBy: .newlines)
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let isoFormatter = ISO8601DateFormatter()
-        isoFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-
-        for line in lines where !line.isEmpty {
-            guard let lineData = line.data(using: .utf8),
-                  let entry = try? decoder.decode(ConversationEntry.self, from: lineData) else {
-                continue
-            }
-
-            // Only process assistant messages with usage data
-            guard let usage = entry.message?.usage,
-                  let timestamp = entry.timestamp else {
-                continue
-            }
-
-            // Parse timestamp
-            guard let entryDate = isoFormatter.date(from: timestamp) else {
-                continue
-            }
-
-            // Check if same day
-            guard calendar.isDate(entryDate, inSameDayAs: targetDay) else {
-                continue
-            }
-
-            // Deduplicate using messageId + requestId (only when both are present)
-            if let key = entry.dedupeKey {
-                if seenKeys.contains(key) {
-                    continue
-                }
-                seenKeys.insert(key)
-            }
-            // Entries without both IDs are never deduplicated (always counted)
-
-            let hour = calendar.component(.hour, from: entryDate)
-
-            var current = hourlyData[hour] ?? (0, 0, 0, 0)
-            current.input += usage.inputTokens ?? 0
-            current.output += usage.outputTokens ?? 0
-            current.cacheCreate += usage.cacheCreationInputTokens ?? 0
-            current.cacheRead += usage.cacheReadInputTokens ?? 0
-            hourlyData[hour] = current
-        }
-    }
 }
 
 // MARK: - Decodable Types for Conversation Entries
-
-private struct ConversationEntry: Decodable {
-    let timestamp: String?
-    let requestId: String?
-    let message: MessageContent?
-
-    /// Unique key for deduplication (messageId + requestId).
-    /// Returns nil if either is missing - entries without both IDs are never deduplicated.
-    /// This matches ccusage behavior exactly.
-    var dedupeKey: String? {
-        guard let msgId = message?.id, let reqId = requestId else {
-            return nil
-        }
-        return "\(msgId):\(reqId)"
-    }
-}
-
-private struct MessageContent: Decodable {
-    let id: String?
-    let usage: UsageInfo?
-}
 
 private struct UsageInfo: Decodable {
     let inputTokens: Int?
@@ -646,7 +356,6 @@ private struct ParsedEntry: Decodable {
     let cwd: String?
     let requestId: String?
     let message: ParsedMessageContent?
-    var parsedTimestamp: Date?
 
     /// Unique key for deduplication (messageId + requestId).
     /// Returns nil if either is missing - entries without both IDs are never deduplicated.

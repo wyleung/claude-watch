@@ -9,10 +9,27 @@ private let storageLogger = Logger(subsystem: "com.claudewatch.app", category: "
 struct ClaudeWatchApp: App {
     let modelContainer: ModelContainer
     let pollingService: PollingService
-    let ccUsageService: CCUsageService
     let storageMode: StorageMode
 
     init() {
+        // A unit-test bundle is hosted by this same app, so `init` runs during tests too. It must
+        // stay inert there: opening the real store while the user's copy is running would fight it
+        // for the SQLite lock, and a stray poll would write to their actual history. Tests drive
+        // PollingService themselves against a container they own.
+        if Self.isRunningTests {
+            let schema = Self.makeSchema()
+            let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+            let container = try! ModelContainer(for: schema, configurations: config)
+            self.modelContainer = container
+            self.storageMode = .ephemeral
+            self.pollingService = PollingService(
+                ccUsageService: CCUsageService(),
+                modelContainer: container,
+                snapshotDirectory: nil
+            )
+            return
+        }
+
         // Exit early if another instance already owns the store, before opening a
         // second SQLite connection that would surface as "database is locked".
         Self.enforceSingleInstance()
@@ -21,11 +38,8 @@ struct ClaudeWatchApp: App {
         self.modelContainer = container
         self.storageMode = storageMode
 
-        let ccService = CCUsageService()
-        self.ccUsageService = ccService
-
         let polling = PollingService(
-            ccUsageService: ccService,
+            ccUsageService: CCUsageService(),
             modelContainer: container
         )
         self.pollingService = polling
@@ -37,6 +51,17 @@ struct ClaudeWatchApp: App {
     }
 
     // MARK: - Storage Setup
+
+    private static var isRunningTests: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
+    private static func makeSchema() -> Schema {
+        Schema([
+            DailyUsage.self, ModelUsage.self, SessionUsage.self, HourlyUsage.self,
+            ParsedFileCursor.self, SeenMessageKey.self,
+        ])
+    }
 
     /// Terminates this process if another instance of the app is already running.
     ///
@@ -62,10 +87,7 @@ struct ClaudeWatchApp: App {
     /// it. If a fresh store also fails we fall back to an in-memory one so the app still
     /// launches and shows live data (just without cross-launch persistence).
     private static func makeContainer() -> (ModelContainer, StorageMode) {
-        let schema = Schema([
-            DailyUsage.self, ModelUsage.self, SessionUsage.self,
-            ParsedFileCursor.self, SeenMessageKey.self,
-        ])
+        let schema = makeSchema()
         let storeURL = AppConstants.storeURL
         try? FileManager.default.createDirectory(
             at: AppConstants.storeDirectory,
@@ -125,7 +147,7 @@ struct ClaudeWatchApp: App {
         .menuBarExtraStyle(.window)
 
         Window("Claude Watch", id: AppConstants.detailWindowID) {
-            DetailWindowView(pollingService: pollingService, ccUsageService: ccUsageService)
+            DetailWindowView(pollingService: pollingService)
                 .modelContainer(modelContainer)
                 .frame(minWidth: 700, minHeight: 500)
         }

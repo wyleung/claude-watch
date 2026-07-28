@@ -2,7 +2,7 @@ import SwiftUI
 import Charts
 
 struct HourlyBreakdownChart: View {
-    let hourlyData: [ConversationService.HourlyUsage]
+    let hourlyData: [HourlyUsage]
 
     private var hasData: Bool {
         hourlyData.contains { $0.totalTokens > 0 }

@@ -14,10 +14,18 @@ final class PollingService {
     private var hasStarted = false
     private let ccUsageService: CCUsageService
     private let modelContainer: ModelContainer
+    private let snapshotDirectory: URL?
 
-    init(ccUsageService: CCUsageService, modelContainer: ModelContainer) {
+    /// - Parameter snapshotDirectory: where to mirror history as JSONL; `nil` disables snapshots
+    ///   (tests use an in-memory store and must not write into the real Application Support).
+    init(
+        ccUsageService: CCUsageService,
+        modelContainer: ModelContainer,
+        snapshotDirectory: URL? = AppConstants.storeDirectory
+    ) {
         self.ccUsageService = ccUsageService
         self.modelContainer = modelContainer
+        self.snapshotDirectory = snapshotDirectory
         // SettingsView persists the interval through @AppStorage, but nothing read it back, so
         // every launch silently reverted to the 5-minute default.
         let stored = UserDefaults.standard.integer(forKey: "pollingInterval")
@@ -111,6 +119,7 @@ final class PollingService {
 
         let dayRows = try context.fetch(FetchDescriptor<DailyUsage>())
         var dayTotals: [String: [String: ModelTokenTotals]] = [:]
+        var dayHours: [String: [Int: HourTokenTotals]] = [:]
         for d in dayRows {
             var models: [String: ModelTokenTotals] = [:]
             for mb in d.modelBreakdowns {
@@ -123,6 +132,17 @@ final class PollingService {
                 )
             }
             dayTotals[d.date] = models
+
+            var hours: [Int: HourTokenTotals] = [:]
+            for hb in d.hourlyBreakdowns {
+                hours[hb.hour] = HourTokenTotals(
+                    inputTokens: hb.inputTokens,
+                    outputTokens: hb.outputTokens,
+                    cacheCreationTokens: hb.cacheCreationTokens,
+                    cacheReadTokens: hb.cacheReadTokens
+                )
+            }
+            dayHours[d.date] = hours
         }
 
         let seenRows = try context.fetch(FetchDescriptor<SeenMessageKey>())
@@ -143,9 +163,12 @@ final class PollingService {
         let firstPassSince = fullParse ? sinceDay : max(sinceDay, seenKeyPruneDay)
 
         var result = await ccUsageService.ingestIncremental(
-            existingCursors: cursorMap,
-            existingDayTotals: fullParse ? [:] : dayTotals,
-            seenKeys: fullParse ? [] : seenSet,
+            state: IngestState(
+                cursors: cursorMap,
+                dayModels: fullParse ? [:] : dayTotals,
+                dayHours: fullParse ? [:] : dayHours,
+                seenKeys: fullParse ? [] : seenSet
+            ),
             sinceDay: firstPassSince
         )
 
@@ -172,9 +195,7 @@ final class PollingService {
                 // A tracked file shrank: the first pass ran against now-stale state, so recompute
                 // cleanly from empty. (A fullParse result is already computed from empty above.)
                 result = await ccUsageService.ingestIncremental(
-                    existingCursors: [:],
-                    existingDayTotals: [:],
-                    seenKeys: [],
+                    state: IngestState(),
                     sinceDay: sinceDay
                 )
                 if result.enumerationFailed { throw CCUsageError.logDirectoryUnreadable }
@@ -215,7 +236,8 @@ final class PollingService {
 
     /// Copies every stored day into a dated JSONL snapshot beside the store.
     private func writeSnapshot(context: ModelContext, today: String) {
-        guard let rows = try? context.fetch(FetchDescriptor<DailyUsage>()) else { return }
+        guard let snapshotDirectory,
+              let rows = try? context.fetch(FetchDescriptor<DailyUsage>()) else { return }
 
         let days = rows.map { row in
             HistorySnapshotService.DaySnapshot(
@@ -240,11 +262,7 @@ final class PollingService {
             )
         }
 
-        HistorySnapshotService.write(
-            days: days,
-            storeDirectory: AppConstants.storeDirectory,
-            today: today
-        )
+        HistorySnapshotService.write(days: days, storeDirectory: snapshotDirectory, today: today)
     }
 
     /// Applies one ingest result: upserts changed days, advances cursors, persists new dedup keys.
@@ -306,6 +324,60 @@ final class PollingService {
             usage.totalTokens = total
             usage.totalCost = cost
             usage.lastUpdated = Date()
+
+            // Hourly totals arrive cumulative (the pass folds new bytes into the stored values),
+            // so they replace outright.
+            if let hours = result.changedDayHours[date] {
+                for hb in usage.hourlyBreakdowns { context.delete(hb) }
+                usage.hourlyBreakdowns = []
+                for h in hours {
+                    usage.hourlyBreakdowns.append(HourlyUsage(
+                        hour: h.hour,
+                        inputTokens: h.inputTokens,
+                        outputTokens: h.outputTokens,
+                        cacheCreationTokens: h.cacheCreationTokens,
+                        cacheReadTokens: h.cacheReadTokens
+                    ))
+                }
+            }
+
+            // Sessions arrive as this pass's contribution only, so they add to what is stored. A
+            // rebuild is the exception: it re-read everything, so its numbers are the whole truth
+            // and the stale rows must go first.
+            if let sessions = result.changedDaySessions[date] {
+                if isRebuild {
+                    for s in usage.sessions { context.delete(s) }
+                    usage.sessions = []
+                }
+                for delta in sessions {
+                    if let existing = usage.sessions.first(where: { $0.sessionId == delta.sessionId }) {
+                        existing.inputTokens += delta.inputTokens
+                        existing.outputTokens += delta.outputTokens
+                        existing.cacheCreationTokens += delta.cacheCreationTokens
+                        existing.cacheReadTokens += delta.cacheReadTokens
+                        existing.totalTokens += delta.totalTokens
+                        existing.totalCost += delta.cost
+                        existing.modelsUsed = Array(Set(existing.modelsUsed).union(delta.modelsUsed)).sorted()
+                        if delta.lastActivity > existing.lastActivity {
+                            existing.lastActivity = delta.lastActivity
+                        }
+                        if let path = delta.projectPath { existing.projectPath = path }
+                    } else {
+                        usage.sessions.append(SessionUsage(
+                            sessionId: delta.sessionId,
+                            inputTokens: delta.inputTokens,
+                            outputTokens: delta.outputTokens,
+                            cacheCreationTokens: delta.cacheCreationTokens,
+                            cacheReadTokens: delta.cacheReadTokens,
+                            totalTokens: delta.totalTokens,
+                            totalCost: delta.cost,
+                            lastActivity: delta.lastActivity,
+                            modelsUsed: delta.modelsUsed,
+                            projectPath: delta.projectPath
+                        ))
+                    }
+                }
+            }
         }
 
         for (path, cursor) in result.updatedCursors {

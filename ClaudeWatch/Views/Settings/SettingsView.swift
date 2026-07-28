@@ -5,10 +5,13 @@ struct SettingsView: View {
     let pollingService: PollingService
     @AppStorage("pollingInterval") private var pollingInterval = AppConstants.defaultPollingIntervalMinutes
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.controlActiveState) private var controlActiveState
     @Query(sort: \DailyUsage.date) private var allUsage: [DailyUsage]
     @State private var showDeleteConfirmation = false
     @State private var reingestComplete = false
     @State private var dataError: String?
+    @State private var loginItemState = LoginItemService.state
+    @State private var loginItemError: String?
 
     private var storedRange: String? {
         guard let first = allUsage.first?.date, let last = allUsage.last?.date else { return nil }
@@ -17,6 +20,32 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            Section("General") {
+                Toggle("Launch at login", isOn: Binding(
+                    get: { loginItemState.isRegistered },
+                    set: { setLaunchAtLogin($0) }
+                ))
+                Text("Claude Code deletes its own session logs after about a month, so a day the app never runs for is lost for good. Starting at login is what stops that gap opening.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                if let advice = loginItemState.advice {
+                    Label(advice, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .font(.caption)
+                }
+
+                if loginItemState == .requiresApproval {
+                    Button("Open Login Items") { LoginItemService.openSystemSettings() }
+                }
+
+                if let loginItemError {
+                    Label(loginItemError, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                        .font(.caption)
+                }
+            }
+
             Section("Polling") {
                 Stepper("Interval: \(pollingInterval) min", value: $pollingInterval, in: 1...60)
                 Text("How often to refresh usage data from local Claude logs.")
@@ -72,6 +101,11 @@ struct SettingsView: View {
         .onChange(of: pollingInterval) { _, newValue in
             pollingService.updateInterval(newValue)
         }
+        // The registration lives in the system, not here, so re-read it whenever this window
+        // regains focus — the user may have just granted approval or revoked it in System Settings.
+        .onChange(of: controlActiveState) { _, _ in
+            loginItemState = LoginItemService.state
+        }
         .confirmationDialog(
             "Delete all usage history?",
             isPresented: $showDeleteConfirmation,
@@ -91,6 +125,26 @@ struct SettingsView: View {
         } message: {
             Text("Ingest position cleared. Every log file will be re-scanned on the next poll; existing day totals are preserved.")
         }
+    }
+
+    /// Applies the toggle through `SMAppService`, then re-reads what the system actually reports.
+    ///
+    /// The resulting state is never inferred from the requested value: a `register()` that returns
+    /// without error can still leave the item at `requiresApproval`, and showing that as plain "on"
+    /// would promise a launch that never happens.
+    private func setLaunchAtLogin(_ enabled: Bool) {
+        loginItemError = nil
+        do {
+            if enabled {
+                try LoginItemService.register()
+            } else {
+                try LoginItemService.unregister()
+            }
+        } catch {
+            let action = enabled ? "enable" : "disable"
+            loginItemError = "Could not \(action) launch at login: \(error.localizedDescription)"
+        }
+        loginItemState = LoginItemService.state
     }
 
     private var deleteWarning: String {
@@ -125,6 +179,7 @@ struct SettingsView: View {
         do {
             try modelContext.delete(model: SessionUsage.self)
             try modelContext.delete(model: ModelUsage.self)
+            try modelContext.delete(model: HourlyUsage.self)
             try modelContext.delete(model: DailyUsage.self)
             try modelContext.delete(model: ParsedFileCursor.self)
             try modelContext.delete(model: SeenMessageKey.self)

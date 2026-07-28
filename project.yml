@@ -23,3 +23,35 @@ targets:
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGNING_REQUIRED: false
         ENABLE_APP_SANDBOX: false
+
+  ClaudeWatchTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - ClaudeWatchTests
+    dependencies:
+      - target: ClaudeWatch
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        MACOSX_DEPLOYMENT_TARGET: "15.0"
+        GENERATE_INFOPLIST_FILE: true
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGNING_REQUIRED: false
+        # PRODUCT_NAME is "Claude Watch", so the generated default (derived from the target name)
+        # points at a binary that does not exist.
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Claude Watch.app/Contents/MacOS/Claude Watch"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
+schemes:
+  ClaudeWatch:
+    build:
+      targets:
+        ClaudeWatch: all
+        ClaudeWatchTests: [test]
+    run:
+      config: Release
+    test:
+      config: Debug
+      targets:
+        - ClaudeWatchTests
