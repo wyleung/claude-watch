@@ -53,7 +53,7 @@ final class IngestTestHarness {
                 pricingService: PricingService(fixedPricing: Self.testPricing)
             ),
             modelContainer: container,
-            snapshotDirectory: nil
+            snapshotsEnabled: false
         )
     }
 

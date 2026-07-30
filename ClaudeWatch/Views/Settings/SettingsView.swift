@@ -12,6 +12,20 @@ struct SettingsView: View {
     @State private var dataError: String?
     @State private var loginItemState = LoginItemService.state
     @State private var loginItemError: String?
+    @State private var backupStatus: String?
+    @State private var pendingImport: PendingImport?
+    // The folder lives in UserDefaults, which the view does not observe, so it is mirrored into
+    // state here — otherwise picking a new folder would not redraw the path.
+    @State private var backupFolder = BackupLocation.displayPath
+    @State private var backupFolderIsCustom = BackupLocation.isCustom
+
+    /// A decoded backup waiting for the user to choose how to apply it.
+    private struct PendingImport: Identifiable {
+        let id = UUID()
+        let fileName: String
+        let days: [BackupDay]
+        let analysis: BackupService.Analysis
+    }
 
     private var storedRange: String? {
         guard let first = allUsage.first?.date, let last = allUsage.last?.date else { return nil }
@@ -25,7 +39,7 @@ struct SettingsView: View {
                     get: { loginItemState.isRegistered },
                     set: { setLaunchAtLogin($0) }
                 ))
-                Text("Claude Code deletes its own session logs after about a month, so a day the app never runs for is lost for good. Starting at login is what stops that gap opening.")
+                Text("Claude Code deletes its logs after about a month, so a day the app never runs for is lost for good.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -62,7 +76,7 @@ struct SettingsView: View {
                 HStack {
                     VStack(alignment: .leading) {
                         Text("Re-read Claude Logs")
-                        Text("Clears the ingest position and re-scans every log file. Stored day totals are kept and only raised, never lowered. Safe — fixes most wrong-looking numbers.")
+                        Text("Re-scans every log file. Stored totals are only ever raised, never lowered — safe, and fixes most wrong-looking numbers.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -85,6 +99,53 @@ struct SettingsView: View {
                     Button("Delete...", role: .destructive) {
                         showDeleteConfirmation = true
                     }
+                }
+            }
+
+            Section("Backup") {
+                LabeledContent("Folder") {
+                    HStack(spacing: 8) {
+                        Text(backupFolder)
+                            .font(.callout)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Button("Choose...") { chooseFolder() }
+                        if backupFolderIsCustom {
+                            Button("Default") { setFolder(nil) }
+                        }
+                    }
+                }
+                Text("Automatic snapshots and one-click backups are written here. Pick somewhere outside the app's own folder — a backup beside what it protects is only half a backup.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text("Back Up Now")
+                        Text("Writes every stored day as JSON this app can load back, breakdowns included.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Back Up") { backUpNow() }
+                    Button("Save As...") { backUpAs() }
+                }
+
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text("Restore from Backup")
+                        Text("Shows the periods covered and any overlap before changing anything.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Restore...") { beginRestore() }
+                }
+
+                if let backupStatus {
+                    Text(backupStatus)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -135,6 +196,95 @@ struct SettingsView: View {
             }
         } message: {
             Text("Ingest position cleared. Every log file will be re-scanned on the next poll; existing day totals are preserved.")
+        }
+        .sheet(item: $pendingImport) { pending in
+            ImportReviewView(
+                fileName: pending.fileName,
+                analysis: pending.analysis,
+                onCancel: { pendingImport = nil },
+                onApply: { strategy in
+                    pendingImport = nil
+                    applyImport(pending.days, strategy: strategy)
+                }
+            )
+        }
+    }
+
+    // MARK: - Backup
+
+    private func chooseFolder() {
+        Task {
+            guard let url = await BackupService.chooseBackupFolder() else { return }
+            setFolder(url)
+        }
+    }
+
+    private func setFolder(_ url: URL?) {
+        BackupLocation.set(url)
+        backupFolder = BackupLocation.displayPath
+        backupFolderIsCustom = BackupLocation.isCustom
+        backupStatus = "Backups will be written to \(backupFolder)."
+    }
+
+    private func backUpNow() {
+        dataError = nil
+        do {
+            let url = try BackupService.writeBackup(
+                days: allUsage, to: BackupLocation.folder, now: Date()
+            )
+            backupStatus = "Backed up \(allUsage.count) days to \(url.lastPathComponent)."
+        } catch {
+            dataError = "Backup failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func backUpAs() {
+        dataError = nil
+        Task {
+            do {
+                guard let url = try await BackupService.saveBackupViaPanel(
+                    days: allUsage, now: Date()
+                ) else { return }
+                backupStatus = "Backed up \(allUsage.count) days to \(url.lastPathComponent)."
+            } catch {
+                dataError = "Backup failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Reads and analyses a backup. Deliberately stops here — nothing is written until the user
+    /// picks a strategy with the comparison in front of them.
+    private func beginRestore() {
+        dataError = nil
+        Task {
+            do {
+                guard let loaded = try await BackupService.loadViaPanel() else { return }
+                pendingImport = PendingImport(
+                    fileName: loaded.url.lastPathComponent,
+                    days: loaded.days,
+                    analysis: BackupService.analyse(incoming: loaded.days, existing: allUsage)
+                )
+            } catch {
+                dataError = "Could not read that backup: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func applyImport(_ days: [BackupDay], strategy: BackupService.Strategy) {
+        dataError = nil
+        do {
+            let outcome = try BackupService.apply(days, strategy: strategy, context: modelContext)
+            var parts: [String] = []
+            if outcome.deleted > 0 { parts.append("deleted \(outcome.deleted)") }
+            if outcome.inserted > 0 { parts.append("added \(outcome.inserted)") }
+            if outcome.overwritten > 0 { parts.append("overwrote \(outcome.overwritten)") }
+            if outcome.skipped > 0 { parts.append("left \(outcome.skipped) untouched") }
+            backupStatus = "Restore complete — " + (parts.isEmpty ? "no changes" : parts.joined(separator: ", ")) + "."
+            if outcome.clearedIngestState {
+                Task { await pollingService.pollNow() }
+            }
+        } catch {
+            dataError = "Restore failed: \(error.localizedDescription)"
         }
     }
 

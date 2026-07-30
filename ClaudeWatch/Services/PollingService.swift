@@ -14,18 +14,18 @@ final class PollingService {
     private var hasStarted = false
     private let ccUsageService: CCUsageService
     private let modelContainer: ModelContainer
-    private let snapshotDirectory: URL?
+    private let snapshotsEnabled: Bool
 
-    /// - Parameter snapshotDirectory: where to mirror history as JSONL; `nil` disables snapshots
-    ///   (tests use an in-memory store and must not write into the real Application Support).
+    /// - Parameter snapshotsEnabled: whether to mirror history to the backup folder after a poll.
+    ///   Tests turn this off; they use an in-memory store and must not write real backup files.
     init(
         ccUsageService: CCUsageService,
         modelContainer: ModelContainer,
-        snapshotDirectory: URL? = AppConstants.storeDirectory
+        snapshotsEnabled: Bool = true
     ) {
         self.ccUsageService = ccUsageService
         self.modelContainer = modelContainer
-        self.snapshotDirectory = snapshotDirectory
+        self.snapshotsEnabled = snapshotsEnabled
         // SettingsView persists the interval through @AppStorage, but nothing read it back, so
         // every launch silently reverted to the 5-minute default.
         let stored = UserDefaults.standard.integer(forKey: "pollingInterval")
@@ -234,35 +234,19 @@ final class PollingService {
         writeSnapshot(context: context, today: dayFormatter.string(from: now))
     }
 
-    /// Copies every stored day into a dated JSONL snapshot beside the store.
+    /// Copies every stored day into a dated JSONL snapshot in the backup folder.
+    ///
+    /// The folder is resolved per write rather than captured at init, so changing it in Settings
+    /// takes effect on the next poll without restarting the app.
     private func writeSnapshot(context: ModelContext, today: String) {
-        guard let snapshotDirectory,
+        guard snapshotsEnabled,
               let rows = try? context.fetch(FetchDescriptor<DailyUsage>()) else { return }
 
-        let days = rows.map { row in
-            HistorySnapshotService.DaySnapshot(
-                date: row.date,
-                inputTokens: row.inputTokens,
-                outputTokens: row.outputTokens,
-                cacheCreationTokens: row.cacheCreationTokens,
-                cacheReadTokens: row.cacheReadTokens,
-                totalTokens: row.totalTokens,
-                totalCost: row.totalCost,
-                models: row.modelBreakdowns.map { model in
-                    HistorySnapshotService.ModelSnapshot(
-                        modelName: model.modelName,
-                        inputTokens: model.inputTokens,
-                        outputTokens: model.outputTokens,
-                        cacheCreationTokens: model.cacheCreationTokens,
-                        cacheCreation1hTokens: model.cacheCreation1hTokens,
-                        cacheReadTokens: model.cacheReadTokens,
-                        cost: model.cost
-                    )
-                }
-            )
-        }
-
-        HistorySnapshotService.write(days: days, storeDirectory: snapshotDirectory, today: today)
+        HistorySnapshotService.write(
+            days: rows.map(BackupDay.init(from:)),
+            to: BackupLocation.folder,
+            today: today
+        )
     }
 
     /// Applies one ingest result: upserts changed days, advances cursors, persists new dedup keys.

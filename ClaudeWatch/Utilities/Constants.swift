@@ -8,7 +8,7 @@ enum AppConstants {
     /// form's measured content against the very height the window actually gets — `Form` scrolls
     /// rather than growing the window, so that height is the whole budget.
     static let settingsWindowWidth: CGFloat = 640
-    static let settingsWindowMinHeight: CGFloat = 620
+    static let settingsWindowMinHeight: CGFloat = 860
 
     /// Single source of truth for where usage history lives, so the store, its recovery archives
     /// and the plain-text snapshots beside it can never drift to different directories.

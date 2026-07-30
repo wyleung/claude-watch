@@ -25,7 +25,7 @@ struct ClaudeWatchApp: App {
             self.pollingService = PollingService(
                 ccUsageService: CCUsageService(),
                 modelContainer: container,
-                snapshotDirectory: nil
+                snapshotsEnabled: false
             )
             return
         }

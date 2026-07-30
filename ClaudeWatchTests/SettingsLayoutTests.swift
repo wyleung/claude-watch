@@ -16,8 +16,10 @@ import AppKit
 final class SettingsLayoutTests: XCTestCase {
 
     /// Room the form must keep spare for the rows that appear only in some states: the login-item
-    /// approval button, plus advice and error labels of roughly two lines each.
-    private let worstCaseConditionalRows: CGFloat = 92
+    /// approval button (~28), a login-item error label (~32), the data-error section including its
+    /// own padding (~60), and the backup status line (~16). The measurement below already includes
+    /// whichever login-item advice this machine reports, so only the rest is counted here.
+    private let worstCaseConditionalRows: CGFloat = 136
 
     private func findScrollView(in view: NSView) -> NSScrollView? {
         if let scroll = view as? NSScrollView { return scroll }
