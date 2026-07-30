@@ -97,7 +97,18 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 400)
+        // Form is backed by a scroll view, which does not report its content height as an ideal
+        // size — so the window will not grow to fit, it will just scroll. That means this minimum
+        // has to cover the *tallest* the form ever gets, including the rows that only appear
+        // sometimes (login-item advice, the approval button, either error label). The width does
+        // as much work as the height here: the explanatory captions are what wrap, and at 460pt
+        // each of them ran to three lines. Measured by SettingsLayoutTests, which fails if the
+        // content ever grows past the room this leaves it.
+        .frame(
+            minWidth: AppConstants.settingsWindowWidth,
+            idealWidth: AppConstants.settingsWindowWidth,
+            minHeight: AppConstants.settingsWindowMinHeight
+        )
         .onChange(of: pollingInterval) { _, newValue in
             pollingService.updateInterval(newValue)
         }
