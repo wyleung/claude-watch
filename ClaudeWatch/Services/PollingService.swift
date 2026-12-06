@@ -169,8 +169,11 @@ final class PollingService {
         let firstPassSince = fullParse ? sinceDay : max(sinceDay, seenKeyPruneDay)
 
         var result = await ccUsageService.ingestIncremental(
+            // A full parse reads every file from byte 0: older cursors would have it read only the
+            // bytes past them, against empty totals, and the rebuild would then keep cursors for
+            // just the files that changed, so the next pass re-read the rest on top of the store.
             state: IngestState(
-                cursors: cursorMap,
+                cursors: fullParse ? [:] : cursorMap,
                 dayModels: fullParse ? [:] : dayTotals,
                 dayHours: fullParse ? [:] : dayHours,
                 seenKeys: fullParse ? [] : seenSet

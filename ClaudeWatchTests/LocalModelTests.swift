@@ -201,6 +201,7 @@ final class LocalModelTests: XCTestCase {
         let day = IngestTestHarness.recentDay(daysAgo: 1), claudeDay = IngestTestHarness.recentDay(daysAgo: 2)
         let newLocalDay = IngestTestHarness.recentDay(daysAgo: 3)
         let partialDay = IngestTestHarness.recentDay(daysAgo: 4)
+        let grownDay = IngestTestHarness.recentDay(daysAgo: 5)
         let line = IngestTestHarness.entry(
             day: day, model: Self.localModel, messageId: "msg_local_1", requestId: nil,
             input: 100, output: 10, cacheRead: 1000
@@ -213,6 +214,9 @@ final class LocalModelTests: XCTestCase {
             IngestTestHarness.entry(day: partialDay, model: Self.localModel, messageId: "msg_p", requestId: nil, input: 100),
             IngestTestHarness.entry(day: partialDay, input: 1000),
         ])
+        // A second log that grew since the previous build last read it, as most logs on a live
+        // machine have: it is read in the recount and so gets a fresh cursor of its own.
+        try harness.writeLog("t.jsonl", lines: [IngestTestHarness.entry(day: grownDay, input: 7)])
 
         // The store as the previous build left it: the local message counted once per line and
         // priced as spend, a Claude day whose other logs are gone, and a cursor already at the end.
@@ -228,12 +232,21 @@ final class LocalModelTests: XCTestCase {
             cacheCreationTokens: 0, cacheReadTokens: 0, cost: 5
         ))
         partial.totalTokens = 5200
-        let path = harness.projectsDir.appending(path: "s.jsonl").path
+        // The path exactly as the app's enumerator reports it (/private/var, not /var), or the
+        // cursor would match nothing and the file be re-read whatever the rules say.
+        let path = try XCTUnwrap(
+            FileManager.default.enumerator(at: harness.projectsDir, includingPropertiesForKeys: nil)?
+                .allObjects.compactMap { ($0 as? URL)?.path }.first { $0.hasSuffix("/s.jsonl") }
+        )
         let attributes = try FileManager.default.attributesOfItem(atPath: path)
         let size = try XCTUnwrap(attributes[.size] as? Int)
         harness.context.insert(ParsedFileCursor(
             path: path, byteOffset: size, lastSize: size,
             lastModified: try XCTUnwrap(attributes[.modificationDate] as? Date)
+        ))
+        harness.context.insert(ParsedFileCursor(
+            path: path.replacingOccurrences(of: "/s.jsonl", with: "/t.jsonl"),
+            byteOffset: 0, lastSize: 0, lastModified: .distantPast
         ))
         try harness.context.save()
 
@@ -254,8 +267,9 @@ final class LocalModelTests: XCTestCase {
             IngestTestHarness.entry(day: day, model: Self.localModel, requestId: nil, input: 1)
         ], append: true)
         await harness.polling.pollNow()
-        XCTAssertEqual(try harness.day(day)?.totalTokens, 1111)
+        XCTAssertEqual(try harness.day(day)?.totalTokens, 1111, "an incremental pass adds only the new line")
         XCTAssertEqual(try harness.day(claudeDay)?.totalTokens, 5000)
+        XCTAssertEqual(try harness.day(grownDay)?.totalTokens, 7)
     }
 
     // MARK: - Backups
