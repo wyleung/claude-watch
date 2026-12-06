@@ -14,10 +14,10 @@ struct SplitGridView: View {
             .foregroundStyle(.secondary)
             row("Turns", \.turns)
             row("Output", \.output)
-            row("All but cache reads", \.withoutCacheReads)
+            row("Excl. cache reads", \.withoutCacheReads)
             row("Cache reads", \.cacheReads)
             GridRow {
-                Text("Local as if \(UsageSplit.referenceName(reference))")
+                Text("As if \(UsageSplit.referenceName(reference))")
                 ForEach(columns.indices, id: \.self) {
                     Text("~" + Formatters.formatCost(columns[$0].split.asIfCost))
                 }
@@ -26,6 +26,9 @@ struct SplitGridView: View {
             .help("An estimate from tokenbank's dated price table, never added to spend")
         }
         .font(.caption.monospacedDigit())
+        // One line per cell: the popover is 280pt wide, and a wrapped figure reads as two.
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
     }
 
     private func row(_ label: String, _ field: KeyPath<UsageSplit.Side, Int>) -> some View {

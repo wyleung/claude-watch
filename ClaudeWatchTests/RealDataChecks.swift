@@ -138,7 +138,9 @@ final class RealDataChecks: XCTestCase {
     }
 
     private func render<V: View>(_ view: V, container: ModelContainer, width: CGFloat, to url: URL) throws {
-        let host = NSHostingView(rootView: view.modelContainer(container).frame(width: width).fixedSize(horizontal: false, vertical: true))
+        // The menu-bar window draws the popover's background; off screen it needs one of its own.
+        let host = NSHostingView(rootView: view.modelContainer(container).frame(width: width)
+            .fixedSize(horizontal: false, vertical: true).background(Color(nsColor: .windowBackgroundColor)))
         host.frame = CGRect(x: 0, y: 0, width: width, height: 2400)
         let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = host
