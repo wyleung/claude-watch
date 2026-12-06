@@ -33,6 +33,21 @@ final class IngestTestHarness {
         )
     ]
 
+    /// As-if prices per million tokens, round enough to work out by hand. "big" has a long-prompt
+    /// tier, as Haiku 5.5 does; "plain" has no cache-write price, as Qwen3 Coder Next, and a
+    /// second row from 2026-06-01, as a re-read price would add.
+    static let testHostedPrices = try! HostedPrices(json: Data("""
+    {"rows": [
+      {"model": "big", "name": "Big", "provider": "Test", "validFrom": "2026-01-01", "readOn": "2026-01-01",
+       "source": "test", "input": 1.0, "cacheWrite5m": 2.0, "cacheRead": 0.5, "output": 10.0,
+       "above": {"promptTokens": 100000, "input": 3.0, "cacheWrite5m": 6.0, "cacheRead": 1.5, "output": 30.0}},
+      {"model": "plain", "name": "Plain", "provider": "Test", "validFrom": "2026-01-01", "readOn": "2026-01-01",
+       "source": "test", "input": 1.0, "cacheRead": 0.25, "output": 4.0},
+      {"model": "plain", "name": "Plain", "provider": "Test", "validFrom": "2026-06-01", "readOn": "2026-06-01",
+       "source": "test", "input": 2.0, "cacheRead": 0.5, "output": 8.0}
+    ]}
+    """.utf8))
+
     init() throws {
         claudeRoot = URL(fileURLWithPath: NSTemporaryDirectory())
             .appending(path: "claude-watch-tests-\(UUID().uuidString)")
@@ -50,7 +65,8 @@ final class IngestTestHarness {
         polling = PollingService(
             ccUsageService: CCUsageService(
                 claudeDirectory: claudeRoot,
-                pricingService: PricingService(fixedPricing: Self.testPricing)
+                pricingService: PricingService(fixedPricing: Self.testPricing),
+                hostedPrices: Self.testHostedPrices
             ),
             modelContainer: container,
             snapshotsEnabled: false

@@ -4,6 +4,11 @@ enum AppConstants {
     static let defaultPollingIntervalMinutes = 5
     static let detailWindowID = "detail-window"
 
+    /// The hosted model local work is priced "as if" on (CW-1): a model id in hosted.json. Sonnet
+    /// by default, since the local coder's quality sits just under it.
+    static let asIfModelKey = "asIfModel"
+    static let defaultAsIfModel = "claude-sonnet-5-5"
+
     /// Settings window geometry. Named rather than inline so `SettingsLayoutTests` can check the
     /// form's measured content against the very height the window actually gets — `Form` scrolls
     /// rather than growing the window, so that height is the whole budget.

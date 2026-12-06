@@ -316,6 +316,8 @@ enum BackupService {
                 cost: model.cost,
                 cacheCreation1hTokens: model.cacheCreation1hTokens
             ))
+            usage.modelBreakdowns.last?.turns = model.turns ?? 0
+            usage.modelBreakdowns.last?.asIfCosts = model.asIfCosts ?? [:]
         }
         for hour in day.hourly {
             usage.hourlyBreakdowns.append(HourlyUsage(
@@ -339,6 +341,17 @@ enum BackupService {
                 modelsUsed: session.modelsUsed,
                 projectPath: session.projectPath
             ))
+            if let row = usage.sessions.last {
+                row.projectFolder = session.projectFolder
+                row.title = session.title
+                row.turns = session.turns ?? 0
+                row.localTurns = session.localTurns ?? 0
+                row.localInputTokens = session.localInputTokens ?? 0
+                row.localOutputTokens = session.localOutputTokens ?? 0
+                row.localCacheCreationTokens = session.localCacheCreationTokens ?? 0
+                row.localCacheReadTokens = session.localCacheReadTokens ?? 0
+                row.asIfCosts = session.asIfCosts ?? [:]
+            }
         }
     }
 

@@ -10,6 +10,7 @@ struct DetailWindowView: View {
     let pollingService: PollingService
     @Query(sort: \DailyUsage.date, order: .reverse) private var allUsage: [DailyUsage]
     @State private var selectedItem: SidebarItem? = .overview
+    @AppStorage(AppConstants.asIfModelKey) private var reference = AppConstants.defaultAsIfModel
 
     var body: some View {
         NavigationSplitView {
@@ -38,6 +39,14 @@ struct DetailWindowView: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .automatic) {
+                // Here rather than in Settings, beside the estimates it changes; Settings has no
+                // height left to give (SettingsLayoutTests).
+                Picker("Local as if", selection: $reference) {
+                    ForEach(HostedPrices.bundled.models, id: \.model) { Text("As if \($0.name)").tag($0.model) }
+                }
+                .pickerStyle(.menu)
+                .help("Price local models' work as if on this hosted model: an estimate, never added to spend")
+
                 Button {
                     Task { await ExportService.saveCSV(allUsage) }
                 } label: {

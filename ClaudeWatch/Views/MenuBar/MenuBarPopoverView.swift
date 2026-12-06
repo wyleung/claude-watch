@@ -5,6 +5,7 @@ struct MenuBarPopoverView: View {
     let pollingService: PollingService
     var storageMode: StorageMode = .persistent
     @Query(sort: \DailyUsage.date, order: .reverse) private var allUsage: [DailyUsage]
+    @AppStorage(AppConstants.asIfModelKey) private var reference = AppConstants.defaultAsIfModel
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     @Environment(\.dismiss) private var dismiss
@@ -20,6 +21,13 @@ struct MenuBarPopoverView: View {
         }
         let yesterdayString = Formatters.dateString(from: yesterday)
         return allUsage.first { $0.date == yesterdayString }
+    }
+
+    /// Today and the six days before it, by the same local day keys the store uses.
+    private var lastSevenDays: [DailyUsage] {
+        let start = Calendar.current.date(byAdding: .day, value: -6, to: Date()) ?? Date()
+        let first = Formatters.dateString(from: start)
+        return allUsage.filter { $0.date >= first }
     }
 
     /// Percentage change from yesterday. Negative means spending is down.
@@ -48,6 +56,17 @@ struct MenuBarPopoverView: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
+            }
+
+            if !lastSevenDays.isEmpty {
+                Divider()
+                SplitGridView(
+                    columns: [
+                        ("Today", UsageSplit(days: todayUsage.map { [$0] } ?? [], reference: reference)),
+                        ("7 days", UsageSplit(days: lastSevenDays, reference: reference)),
+                    ],
+                    reference: reference
+                )
             }
 
             if let storageWarning = storageMode.warning {
@@ -132,7 +151,7 @@ struct MenuBarPopoverView: View {
                     Text(Formatters.formatModelName(model.modelName))
                         .font(.callout)
                     Spacer()
-                    Text(Formatters.formatCost(model.cost))
+                    Text(HostedPrices.isLocal(model.modelName) ? "local" : Formatters.formatCost(model.cost))
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }

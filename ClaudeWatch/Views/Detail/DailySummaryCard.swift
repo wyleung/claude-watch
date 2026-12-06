@@ -2,6 +2,15 @@ import SwiftUI
 
 struct DailySummaryCard: View {
     let usage: DailyUsage
+    @AppStorage(AppConstants.asIfModelKey) private var reference = AppConstants.defaultAsIfModel
+
+    private var split: UsageSplit { UsageSplit(days: [usage], reference: reference) }
+
+    /// Where the as-if price comes from and how old it is: a pricing page may have changed since.
+    private var pricesRead: String {
+        guard let row = HostedPrices.bundled.row(reference, day: usage.date) else { return "" }
+        return "\(row.provider) price, read \(row.readOn), from tokenbank's table"
+    }
 
     var body: some View {
         VStack(spacing: 16) {
@@ -9,8 +18,19 @@ struct DailySummaryCard: View {
                 Text(Formatters.formatDateString(usage.date))
                     .font(.title2.weight(.medium))
                 Spacer()
-                Text(Formatters.formatCost(usage.totalCost))
-                    .font(.system(size: 32, weight: .semibold, design: .rounded))
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(Formatters.formatCost(usage.totalCost))
+                        .font(.system(size: 32, weight: .semibold, design: .rounded))
+                    // Side by side with spend, never added to it.
+                    if split.local.turns > 0 {
+                        Text("Local as if \(UsageSplit.referenceName(reference)): ~\(Formatters.formatCost(split.asIfCost)), an estimate")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(pricesRead)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
 
             HStack(spacing: 24) {
@@ -20,6 +40,9 @@ struct DailySummaryCard: View {
                 metricItem(title: "Cache Create", value: Formatters.formatTokenCount(usage.cacheCreationTokens))
                 metricItem(title: "Cache Read", value: Formatters.formatTokenCount(usage.cacheReadTokens))
             }
+
+            SplitGridView(columns: [("This day", split)], reference: reference)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding()
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))

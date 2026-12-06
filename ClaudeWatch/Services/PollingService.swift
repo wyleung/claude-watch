@@ -128,7 +128,9 @@ final class PollingService {
                     outputTokens: mb.outputTokens,
                     cacheCreationTokens: mb.cacheCreationTokens,
                     cacheCreation1hTokens: mb.cacheCreation1hTokens,
-                    cacheReadTokens: mb.cacheReadTokens
+                    cacheReadTokens: mb.cacheReadTokens,
+                    turns: mb.turns,
+                    asIf: mb.asIfCosts
                 )
             }
             dayTotals[d.date] = models
@@ -153,7 +155,11 @@ final class PollingService {
         // totals must be rebuilt from scratch. Passing empty existing state (rather than the day
         // rows) is what prevents double-counting — including when upgrading a store written by the
         // earlier, pre-cursor layout, whose day rows would otherwise be added to a full re-parse.
+        //
+        // Cursors from older counting rules are no basis either: the bytes behind them were counted
+        // differently, so they are re-read once from offset 0 under the current rules.
         let fullParse = cursorRows.isEmpty
+            || cursorRows.contains { $0.ingestVersion < ParsedFileCursor.currentIngestVersion }
 
         // An incremental pass must not re-read days whose dedup keys have already been pruned.
         // Resuming or forking a session copies old entries — original timestamps and ids — into a
@@ -275,7 +281,9 @@ final class PollingService {
             )
             let existing = try context.fetch(descriptor).first
 
-            if isRebuild, let existing, total < existing.totalTokens { continue }
+            if isRebuild, let existing, total < existing.totalTokens, !existing.hasLocalRowsCountedPerLine {
+                continue
+            }
 
             let usage: DailyUsage
             if let existing {
@@ -300,6 +308,8 @@ final class PollingService {
                     cost: m.cost,
                     cacheCreation1hTokens: m.cacheCreation1hTokens
                 ))
+                usage.modelBreakdowns.last?.turns = m.turns
+                usage.modelBreakdowns.last?.asIfCosts = m.asIfCosts
             }
             usage.inputTokens = input
             usage.outputTokens = output
@@ -346,6 +356,7 @@ final class PollingService {
                             existing.lastActivity = delta.lastActivity
                         }
                         if let path = delta.projectPath { existing.projectPath = path }
+                        existing.addSplit(delta)
                     } else {
                         usage.sessions.append(SessionUsage(
                             sessionId: delta.sessionId,
@@ -359,10 +370,14 @@ final class PollingService {
                             modelsUsed: delta.modelsUsed,
                             projectPath: delta.projectPath
                         ))
+                        usage.sessions.last?.addSplit(delta)
                     }
                 }
             }
         }
+
+        let touched = Set(result.changedDaySessions.values.flatMap { $0.map(\.sessionId) })
+        try applyTitles(result.sessionTitles, touched: touched, context: context)
 
         for (path, cursor) in result.updatedCursors {
             let targetPath = path
@@ -373,18 +388,36 @@ final class PollingService {
                 existing.byteOffset = cursor.byteOffset
                 existing.lastSize = cursor.lastSize
                 existing.lastModified = cursor.lastModified
+                existing.ingestVersion = ParsedFileCursor.currentIngestVersion
             } else {
-                context.insert(ParsedFileCursor(
+                let row = ParsedFileCursor(
                     path: path,
                     byteOffset: cursor.byteOffset,
                     lastSize: cursor.lastSize,
                     lastModified: cursor.lastModified
-                ))
+                )
+                row.ingestVersion = ParsedFileCursor.currentIngestVersion
+                context.insert(row)
             }
         }
 
         for record in result.newSeenKeys {
             context.insert(SeenMessageKey(key: record.key, day: record.day))
+        }
+    }
+
+    /// Names every stored row of a session: a name is per session, not per day, and its
+    /// `custom-title` line may sit in bytes an earlier pass read. A session row that has none
+    /// takes the name its other days already have.
+    private func applyTitles(_ titles: [String: String], touched: Set<String>, context: ModelContext) throws {
+        let ids = Array(touched.union(titles.keys))
+        guard !ids.isEmpty else { return }
+        let rows = try context.fetch(FetchDescriptor<SessionUsage>(predicate: #Predicate { ids.contains($0.sessionId) }))
+        var known: [String: String] = [:]
+        for row in rows { if let title = row.title { known[row.sessionId] = title } }
+        known.merge(titles) { _, new in new }
+        for row in rows {
+            if let title = known[row.sessionId], row.title != title { row.title = title }
         }
     }
 }

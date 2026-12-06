@@ -23,6 +23,13 @@ final class DailyUsage {
     @Relationship(deleteRule: .cascade, inverse: \HourlyUsage.dailyUsage)
     var hourlyBreakdowns: [HourlyUsage]
 
+    /// Written before CW-1, when a local model's message counted once per line and was priced
+    /// at Sonnet rates as spend. A recount may lower such a day, which a rebuild otherwise never
+    /// does: its logs are all still on disk, since local models first ran on 2026-11-30.
+    var hasLocalRowsCountedPerLine: Bool {
+        modelBreakdowns.contains { HostedPrices.isLocal($0.modelName) && $0.turns == 0 }
+    }
+
     init(date: String, inputTokens: Int, outputTokens: Int,
          cacheCreationTokens: Int, cacheReadTokens: Int,
          totalTokens: Int, totalCost: Double) {
