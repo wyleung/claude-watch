@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0176545783E183426D498A18 /* ProjectRepositoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F1EDC2F8872C013150A6A90 /* ProjectRepositoryTests.swift */; };
 		0374FA160258D0AE98C9DA25 /* SessionUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D5AEE6F82170E69692B4538 /* SessionUsage.swift */; };
 		04750E15FF29FF8980EBE20D /* ParsedFileCursor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 212D115AC4176C39AF6CF655 /* ParsedFileCursor.swift */; };
 		10E69E934188A40DC364362C /* ExportService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0014B08B53D91474AFD3FB65 /* ExportService.swift */; };
@@ -43,6 +44,7 @@
 		902C4B593280C8F0CE0543F8 /* HostedPrices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ADD9EC750F1AD3878FF2905 /* HostedPrices.swift */; };
 		96061C5E7E04F06A5E5FFE76 /* OverviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75D1D27CF7DB33D51BC8DF26 /* OverviewView.swift */; };
 		96FDCDFD95B4C1F77BA21D65 /* BackupLocation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78A629143FD30A3B88595922 /* BackupLocation.swift */; };
+		A6DBCEF6E0360A791F9F73AE /* ProjectRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C61E5F56B33A7C2442E20E5 /* ProjectRepository.swift */; };
 		AC206330BA9555B507B0B65B /* HistorySnapshotService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F735890D7FBDD63469AB444 /* HistorySnapshotService.swift */; };
 		C82D2E843535E2D0F30E5903 /* SplitGridView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A5147BE495F0AF15FC6D3DE /* SplitGridView.swift */; };
 		D3097F88868D8DFAAE06D94F /* DetailWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4865B7584B42A912032200DA /* DetailWindowView.swift */; };
@@ -95,7 +97,9 @@
 		75D1D27CF7DB33D51BC8DF26 /* OverviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverviewView.swift; sourceTree = "<group>"; };
 		77DDD7909AADA552B6972C55 /* ImportReviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportReviewView.swift; sourceTree = "<group>"; };
 		78A629143FD30A3B88595922 /* BackupLocation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupLocation.swift; sourceTree = "<group>"; };
+		7C61E5F56B33A7C2442E20E5 /* ProjectRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectRepository.swift; sourceTree = "<group>"; };
 		89FCAA419899169E14080F49 /* LoginItemService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginItemService.swift; sourceTree = "<group>"; };
+		8F1EDC2F8872C013150A6A90 /* ProjectRepositoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectRepositoryTests.swift; sourceTree = "<group>"; };
 		90D7529E3B3B2AF98A4AA2E0 /* DayPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayPickerView.swift; sourceTree = "<group>"; };
 		9144A05F63C3C8573B85FC94 /* RealDataChecks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealDataChecks.swift; sourceTree = "<group>"; };
 		91D707A971141C1799A238AC /* HourlyBreakdownChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HourlyBreakdownChart.swift; sourceTree = "<group>"; };
@@ -135,6 +139,7 @@
 				89FCAA419899169E14080F49 /* LoginItemService.swift */,
 				FEAC8D2E08AB8AF6DA2C932A /* PollingService.swift */,
 				6DB7285CD4BDDE6EE47D19DF /* PricingService.swift */,
+				7C61E5F56B33A7C2442E20E5 /* ProjectRepository.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -164,6 +169,7 @@
 				58CE1464B1C78B77B2EC580B /* IngestAccuracyTests.swift */,
 				0A79A8C89DF90A164F891FAD /* IngestTestHarness.swift */,
 				70DDFDFE4FD8BA2EE1B9190B /* LocalModelTests.swift */,
+				8F1EDC2F8872C013150A6A90 /* ProjectRepositoryTests.swift */,
 				9144A05F63C3C8573B85FC94 /* RealDataChecks.swift */,
 				3636BDFF38E2141F47D272F9 /* SettingsLayoutTests.swift */,
 			);
@@ -381,6 +387,7 @@
 				04750E15FF29FF8980EBE20D /* ParsedFileCursor.swift in Sources */,
 				86A6E69FAA5AF917B70E0ABB /* PollingService.swift in Sources */,
 				E9A2CB3248AE18AEB2B92D72 /* PricingService.swift in Sources */,
+				A6DBCEF6E0360A791F9F73AE /* ProjectRepository.swift in Sources */,
 				7B012FD8D01CF505F52C5A30 /* SeenMessageKey.swift in Sources */,
 				87DF1D6F195E4D0E31478FAB /* SessionBreakdownView.swift in Sources */,
 				0374FA160258D0AE98C9DA25 /* SessionUsage.swift in Sources */,
@@ -401,6 +408,7 @@
 				6F4C19A141366B9BAB0E08E2 /* IngestAccuracyTests.swift in Sources */,
 				DD05E63C7D61BFCB13E99ACB /* IngestTestHarness.swift in Sources */,
 				3A201E6DEBEF17FABA929268 /* LocalModelTests.swift in Sources */,
+				0176545783E183426D498A18 /* ProjectRepositoryTests.swift in Sources */,
 				DE5585AA960EA89D7488484B /* RealDataChecks.swift in Sources */,
 				89A49716BD21C0676787131B /* SettingsLayoutTests.swift in Sources */,
 			);

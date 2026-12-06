@@ -33,11 +33,13 @@ struct SessionDisplayData: Identifiable {
     }
 }
 
-/// A day's sessions, grouped by the project folder Claude Code files them under. A session's
-/// subagents carry its id, so they are counted in it.
+/// A day's sessions, grouped by repository: a worktree's sessions count with its repository,
+/// and each session keeps its own row. A session's subagents carry its id, so they are in it.
 struct SessionBreakdownView: View {
     let sessions: [SessionDisplayData]
     let reference: String
+    /// Every directory sessions ran in, any day (see `ProjectRepository`).
+    var known: Set<String> = []
 
     private struct ProjectGroup: Identifiable {
         let id: String
@@ -46,13 +48,15 @@ struct SessionBreakdownView: View {
         var tokens: Int { sessions.reduce(0) { $0 + $1.totalTokens } }
     }
 
-    /// Titled by the directory its biggest session ran in, which reads better than the folder name.
+    /// Keyed and titled by the repository's path; a session that recorded no directory falls
+    /// back to the folder Claude Code files it under.
     private var groups: [ProjectGroup] {
-        Dictionary(grouping: sessions) { $0.projectFolder ?? "" }
+        Dictionary(grouping: sessions) { s in
+            s.projectPath.map { ProjectRepository.root(of: $0, among: known) } ?? s.projectFolder ?? ""
+        }
             .map { key, members in
-                let sorted = members.sorted { $0.totalTokens > $1.totalTokens }
-                let title = sorted.first?.projectPath ?? (key.isEmpty ? "Unknown project" : key)
-                return ProjectGroup(id: key, title: title, sessions: sorted)
+                ProjectGroup(id: key, title: key.isEmpty ? "Unknown project" : key,
+                             sessions: members.sorted { $0.totalTokens > $1.totalTokens })
             }
             .sorted { $0.tokens > $1.tokens }
     }

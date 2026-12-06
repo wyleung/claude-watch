@@ -4,6 +4,8 @@ import SwiftData
 struct DayDetailView: View {
     let usage: DailyUsage
     @AppStorage(AppConstants.asIfModelKey) private var reference = AppConstants.defaultAsIfModel
+    /// Every session's directory, any day: a removed worktree is matched to a sibling one of them.
+    @Query private var allSessions: [SessionUsage]
 
     /// Session and hourly breakdowns are aggregated during ingest and read straight off the day
     /// row. The previous version re-parsed every `.jsonl` under `~/.claude` on each day selection —
@@ -23,7 +25,8 @@ struct DayDetailView: View {
                 DailySummaryCard(usage: usage)
                 ModelBreakdownChart(breakdowns: usage.modelBreakdowns)
                 TokenCategoryChart(usage: usage)
-                SessionBreakdownView(sessions: sessions, reference: reference)
+                SessionBreakdownView(sessions: sessions, reference: reference,
+                                     known: Set(allSessions.compactMap(\.projectPath)))
                 HourlyBreakdownChart(hourlyData: hourlyData)
             }
             .padding()

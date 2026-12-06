@@ -66,8 +66,8 @@ Download the latest release from the [Releases](https://github.com/wyleung/claud
 - Summary card with all token categories
 - Cost breakdown by model (pie chart)
 - Token breakdown (input, output, cache creation, cache read)
-- Session breakdown — grouped by project folder and named by the session's name, subagents counted in
-  their session, with each session's Claude and local parts apart
+- Session breakdown — grouped by repository (a git worktree counts with its repository) and named by the
+  session's name, subagents counted in their session, with each session's Claude and local parts apart
 - Spend and the local models' "as if" estimate side by side, never added together
 - Hourly usage chart — understand your usage patterns
 
