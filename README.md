@@ -47,6 +47,8 @@ Download the latest release from the [Releases](https://github.com/wyleung/claud
 - Today's total cost with comparison to yesterday (↑/↓ percentage)
 - Total tokens used
 - Cost breakdown by model
+- Claude against local models (Splash) for today and the last 7 days: turns, output, tokens except
+  cache reads, cache reads, and the local part as if on the reference model
 - Quick access to details, settings, and refresh
 
 #### Overview Dashboard
@@ -64,7 +66,9 @@ Download the latest release from the [Releases](https://github.com/wyleung/claud
 - Summary card with all token categories
 - Cost breakdown by model (pie chart)
 - Token breakdown (input, output, cache creation, cache read)
-- Session breakdown — see which projects used the most
+- Session breakdown — grouped by project folder and named by the session's name, subagents counted in
+  their session, with each session's Claude and local parts apart
+- Spend and the local models' "as if" estimate side by side, never added together
 - Hourly usage chart — understand your usage patterns
 
 ### Settings
@@ -195,7 +199,8 @@ open "$(xcodebuild -scheme ClaudeWatch -configuration Debug -showBuildSettings 2
 
 1. **PollingService** triggers data refresh on a timer
 2. **ConversationService** parses JSONL files from `~/.claude/`
-3. **PricingService** calculates costs using LiteLLM pricing data
+3. **PricingService** calculates Claude's costs using LiteLLM pricing data; local models cost nothing
+   and are priced "as if" on a hosted model from `Resources/hosted.json` (**HostedPrices**, tokenbank's table)
 4. **CCUsageService** aggregates and formats the data
 5. **PollingService** upserts data into SwiftData
 6. **Views** query SwiftData and display charts
@@ -206,6 +211,8 @@ open "$(xcodebuild -scheme ClaudeWatch -configuration Debug -showBuildSettings 2
 - **Session data**: Fetched on-demand, cached in `SessionUsage` for past days
 - **Hourly data**: Parsed from local `~/.claude` JSONL files
 - **Pricing data**: Cached locally, refreshed daily from LiteLLM
+- **As-if prices**: built in (`Resources/hosted.json`), dated per row; the reference model is picked in
+  the detail window's toolbar
 
 #### Menu Bar App Lifecycle
 
