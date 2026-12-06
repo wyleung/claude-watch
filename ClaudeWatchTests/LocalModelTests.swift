@@ -121,6 +121,7 @@ final class LocalModelTests: XCTestCase {
 
         let session = try XCTUnwrap(march.sessions.first)
         XCTAssertEqual(session.asIfCosts["big"] ?? -1, 0.298, accuracy: 1e-9)
+        XCTAssertEqual(session.totalCost, 1.0, accuracy: 1e-9, "the session's spend is its Claude part alone")
         XCTAssertEqual(UsageSplit(days: [march, july], reference: "plain").asIfCost, 0.07, accuracy: 1e-9)
     }
 
@@ -195,6 +196,7 @@ final class LocalModelTests: XCTestCase {
     func testDaysCountedPerLineAreRecountedOnceAndOthersKept() async throws {
         let harness = try IngestTestHarness()
         let day = IngestTestHarness.recentDay(daysAgo: 1), claudeDay = IngestTestHarness.recentDay(daysAgo: 2)
+        let newLocalDay = IngestTestHarness.recentDay(daysAgo: 3)
         let line = IngestTestHarness.entry(
             day: day, model: Self.localModel, messageId: "msg_local_1", requestId: nil,
             input: 100, output: 10, cacheRead: 1000
@@ -202,12 +204,16 @@ final class LocalModelTests: XCTestCase {
         try harness.writeLog("s.jsonl", lines: [
             line, line, line,
             IngestTestHarness.entry(day: claudeDay, input: 1000),
+            IngestTestHarness.entry(day: newLocalDay, model: Self.localModel, requestId: nil, input: 1000),
         ])
 
         // The store as the previous build left it: the local message counted once per line and
         // priced as spend, a Claude day whose other logs are gone, and a cursor already at the end.
         try harness.seedStoredDay(day, totalTokens: 3330, cost: 0.01, model: Self.localModel)
         try harness.seedStoredDay(claudeDay, totalTokens: 5000, cost: 5)
+        // A local day already counted per message (it has turns) whose other logs are gone.
+        try harness.seedStoredDay(newLocalDay, totalTokens: 5000, cost: 0, model: Self.localModel)
+            .modelBreakdowns.first?.turns = 4
         let path = harness.projectsDir.appending(path: "s.jsonl").path
         let attributes = try FileManager.default.attributesOfItem(atPath: path)
         let size = try XCTUnwrap(attributes[.size] as? Int)
@@ -224,6 +230,7 @@ final class LocalModelTests: XCTestCase {
         XCTAssertEqual(recounted.totalCost, 0, "and its local work is no longer spend")
         XCTAssertEqual(recounted.modelBreakdowns.first?.turns, 1)
         XCTAssertEqual(try harness.day(claudeDay)?.totalTokens, 5000, "a day the logs only partly cover is kept")
+        XCTAssertEqual(try harness.day(newLocalDay)?.totalTokens, 5000, "and so is a local day counted per message")
         XCTAssertTrue(try harness.cursors().allSatisfy { $0.ingestVersion == ParsedFileCursor.currentIngestVersion })
 
         // Once is enough: the next pass is incremental again and leaves both days as they are.
