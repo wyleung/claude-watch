@@ -74,7 +74,7 @@ final class IngestTestHarness {
         sessionId: String = "session-1",
         cwd: String = "/tmp/project-alpha",
         messageId: String = UUID().uuidString,
-        requestId: String = UUID().uuidString,
+        requestId: String? = UUID().uuidString,
         input: Int = 0,
         output: Int = 0,
         cacheCreation: Int = 0,
@@ -87,15 +87,21 @@ final class IngestTestHarness {
         let message = """
         {"id":"\(messageId)","model":"\(model ?? testModel)","usage":\(usage)}
         """
+        // Local models served through Splash leave requestId out, so a nil drops the key entirely.
+        let request = requestId.map { #","requestId":"\#($0)""# } ?? ""
         return """
-        {"timestamp":"\(day)T\(time)Z","sessionId":"\(sessionId)","cwd":"\(cwd)",\
-        "requestId":"\(requestId)","message":\(message)}
+        {"timestamp":"\(day)T\(time)Z","sessionId":"\(sessionId)","cwd":"\(cwd)"\
+        \(request),"message":\(message)}
         """
     }
 
     /// Writes lines to a log file, replacing it or appending as Claude Code would.
     func writeLog(_ name: String, lines: [String], append: Bool = false) throws {
         let url = projectsDir.appending(path: name)
+        // A name may hold a project folder and a subagents folder, as Claude Code lays them out.
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
         let body = lines.joined(separator: "\n") + "\n"
         if append, let handle = try? FileHandle(forWritingTo: url) {
             defer { try? handle.close() }
