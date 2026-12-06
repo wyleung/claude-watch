@@ -24,6 +24,9 @@ struct BackupModel: Codable {
     var cacheCreation1hTokens: Int
     var cacheReadTokens: Int
     var cost: Double
+    // CW-1. Optional so backups written before them still decode.
+    var turns: Int?
+    var asIfCosts: [String: Double]?
 
     init(from model: ModelUsage) {
         self.modelName = model.modelName
@@ -33,6 +36,8 @@ struct BackupModel: Codable {
         self.cacheCreation1hTokens = model.cacheCreation1hTokens
         self.cacheReadTokens = model.cacheReadTokens
         self.cost = model.cost
+        self.turns = model.turns
+        self.asIfCosts = model.asIfCosts
     }
 }
 
@@ -63,6 +68,16 @@ struct BackupSession: Codable {
     var totalTokens: Int
     var totalCost: Double
     var modelsUsed: [String]
+    // CW-1. Optional so backups written before them still decode.
+    var projectFolder: String?
+    var title: String?
+    var turns: Int?
+    var localTurns: Int?
+    var localInputTokens: Int?
+    var localOutputTokens: Int?
+    var localCacheCreationTokens: Int?
+    var localCacheReadTokens: Int?
+    var asIfCosts: [String: Double]?
 
     init(from session: SessionUsage) {
         self.sessionId = session.sessionId
@@ -75,6 +90,15 @@ struct BackupSession: Codable {
         self.totalTokens = session.totalTokens
         self.totalCost = session.totalCost
         self.modelsUsed = session.modelsUsed
+        self.projectFolder = session.projectFolder
+        self.title = session.title
+        self.turns = session.turns
+        self.localTurns = session.localTurns
+        self.localInputTokens = session.localInputTokens
+        self.localOutputTokens = session.localOutputTokens
+        self.localCacheCreationTokens = session.localCacheCreationTokens
+        self.localCacheReadTokens = session.localCacheReadTokens
+        self.asIfCosts = session.asIfCosts
     }
 }
 

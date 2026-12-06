@@ -19,6 +19,11 @@ struct ModelTokenTotals: Sendable {
     /// Subset of `cacheCreationTokens` written with a 1-hour TTL (billed at a higher rate).
     var cacheCreation1hTokens = 0
     var cacheReadTokens = 0
+    /// Messages, each message.id once.
+    var turns = 0
+    /// What a local model's work would have cost on each hosted model, keyed by model id. Summed
+    /// per request at ingest, since a long prompt changes the rate of the whole request.
+    var asIf: [String: Double] = [:]
 }
 
 /// Running token totals for one hour of one day.
@@ -35,6 +40,8 @@ struct HourTokenTotals: Sendable {
 /// both days, which is how the daily rows are built and what the day detail view expects to show.
 struct SessionTokenTotals: Sendable {
     var projectPath: String?
+    /// The folder under ~/.claude/projects the session's logs are in, subagents' included.
+    var projectFolder: String?
     /// ISO-8601 timestamp of the newest entry seen. Same-format timestamps order correctly as
     /// strings, so this avoids re-parsing dates just to keep a maximum.
     var lastActivity: String = ""
@@ -66,7 +73,10 @@ struct ModelAggregate: Sendable {
     /// Subset of `cacheCreationTokens` written with a 1-hour TTL.
     var cacheCreation1hTokens: Int
     var cacheReadTokens: Int
+    /// Real spend: zero for a local model.
     var cost: Double
+    var turns: Int
+    var asIfCosts: [String: Double]
 
     var totalTokens: Int {
         inputTokens + outputTokens + cacheCreationTokens + cacheReadTokens
@@ -86,6 +96,7 @@ struct HourAggregate: Sendable {
 struct SessionAggregate: Sendable {
     var sessionId: String
     var projectPath: String?
+    var projectFolder: String?
     var lastActivity: String
     var inputTokens: Int
     var outputTokens: Int
@@ -93,10 +104,23 @@ struct SessionAggregate: Sendable {
     var cacheReadTokens: Int
     var cost: Double
     var modelsUsed: [String]
+    var turns: Int
+    /// The part of the above that ran on local models.
+    var local: LocalPart
+    var asIfCosts: [String: Double]
 
     var totalTokens: Int {
         inputTokens + outputTokens + cacheCreationTokens + cacheReadTokens
     }
+}
+
+/// A session's tokens on local models, kept apart so Claude's part is the rest.
+struct LocalPart: Sendable, Equatable {
+    var turns = 0
+    var inputTokens = 0
+    var outputTokens = 0
+    var cacheCreationTokens = 0
+    var cacheReadTokens = 0
 }
 
 /// A newly-seen dedup key plus the day it belongs to (for pruning).
@@ -127,6 +151,9 @@ struct IngestResult: Sendable {
 
     /// Dedup keys discovered this pass that must be persisted.
     var newSeenKeys: [SeenKeyRecord]
+
+    /// Session names (`custom-title` lines) read this pass, the newest per session.
+    var sessionTitles: [String: String] = [:]
 
     /// True if a tracked file shrank (truncation/rewrite): the caller must recompute day totals
     /// from scratch, since a file's prior contribution cannot be cheaply subtracted.

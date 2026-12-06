@@ -4,15 +4,24 @@ import Foundation
 /// `~/.claude/projects`.
 actor ConversationService {
     private let projectsDir: URL
+    /// `projectsDir`'s path components with symlinks resolved, to find a file's project folder.
+    private let projectsDepth: Int
     private let pricingService: PricingService
+    private let hostedPrices: HostedPrices
 
     /// - Parameter claudeDirectory: root to read logs from. Overridable so tests can point the
     ///   whole pipeline at a fixture directory instead of the real `~/.claude`.
-    init(claudeDirectory: URL? = nil, pricingService: PricingService = PricingService()) {
+    init(
+        claudeDirectory: URL? = nil,
+        pricingService: PricingService = PricingService(),
+        hostedPrices: HostedPrices = .bundled
+    ) {
         let claude = claudeDirectory ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".claude")
         self.projectsDir = claude.appendingPathComponent("projects")
+        self.projectsDepth = projectsDir.resolvingSymlinksInPath().pathComponents.count
         self.pricingService = pricingService
+        self.hostedPrices = hostedPrices
     }
 
     // MARK: - Incremental Ingestion
@@ -41,6 +50,7 @@ actor ConversationService {
         var updatedCursors: [String: FileCursor] = [:]
         var presentPaths: Set<String> = []
         var changedDays: Set<String> = []
+        var titles: [String: String] = [:]
         var needsFullRebuild = false
 
         for fileURL in logFiles {
@@ -80,7 +90,8 @@ actor ConversationService {
                 sinceDay: sinceDay,
                 state: &state,
                 newKeys: &newKeys,
-                changedDays: &changedDays
+                changedDays: &changedDays,
+                titles: &titles
             )
             updatedCursors[path] = FileCursor(byteOffset: newOffset, lastSize: size, lastModified: mtime)
         }
@@ -94,7 +105,7 @@ actor ConversationService {
             if let models = state.dayModels[day] {
                 var list: [ModelAggregate] = []
                 for (modelName, totals) in models {
-                    let cost = await pricingService.calculateCost(
+                    let cost = HostedPrices.isLocal(modelName) ? 0 : await pricingService.calculateCost(
                         model: modelName,
                         usage: TokenUsage(
                             inputTokens: totals.inputTokens,
@@ -111,7 +122,9 @@ actor ConversationService {
                         cacheCreationTokens: totals.cacheCreationTokens,
                         cacheCreation1hTokens: totals.cacheCreation1hTokens,
                         cacheReadTokens: totals.cacheReadTokens,
-                        cost: cost
+                        cost: cost,
+                        turns: totals.turns,
+                        asIfCosts: totals.asIf
                     ))
                 }
                 aggregates[day] = list
@@ -134,12 +147,24 @@ actor ConversationService {
             if let sessions = state.daySessions[day] {
                 var list: [SessionAggregate] = []
                 for (sessionId, session) in sessions {
-                    var input = 0, output = 0, cacheCreate = 0, cacheRead = 0, cost = 0.0
+                    var input = 0, output = 0, cacheCreate = 0, cacheRead = 0, cost = 0.0, turns = 0
+                    var local = LocalPart()
+                    var asIf: [String: Double] = [:]
                     for (modelName, totals) in session.perModel {
                         input += totals.inputTokens
                         output += totals.outputTokens
                         cacheCreate += totals.cacheCreationTokens
                         cacheRead += totals.cacheReadTokens
+                        turns += totals.turns
+                        if HostedPrices.isLocal(modelName) {
+                            local.turns += totals.turns
+                            local.inputTokens += totals.inputTokens
+                            local.outputTokens += totals.outputTokens
+                            local.cacheCreationTokens += totals.cacheCreationTokens
+                            local.cacheReadTokens += totals.cacheReadTokens
+                            asIf.merge(totals.asIf, uniquingKeysWith: +)
+                            continue
+                        }
                         cost += await pricingService.calculateCost(
                             model: modelName,
                             usage: TokenUsage(
@@ -154,13 +179,17 @@ actor ConversationService {
                     list.append(SessionAggregate(
                         sessionId: sessionId,
                         projectPath: session.projectPath,
+                        projectFolder: session.projectFolder,
                         lastActivity: session.lastActivity,
                         inputTokens: input,
                         outputTokens: output,
                         cacheCreationTokens: cacheCreate,
                         cacheReadTokens: cacheRead,
                         cost: cost,
-                        modelsUsed: session.perModel.keys.sorted()
+                        modelsUsed: session.perModel.keys.sorted(),
+                        turns: turns,
+                        local: local,
+                        asIfCosts: asIf
                     ))
                 }
                 sessionAggregates[day] = list
@@ -174,6 +203,7 @@ actor ConversationService {
             updatedCursors: updatedCursors,
             presentPaths: presentPaths,
             newSeenKeys: newKeys,
+            sessionTitles: titles,
             needsFullRebuild: needsFullRebuild,
             enumerationFailed: false
         )
@@ -190,7 +220,8 @@ actor ConversationService {
         sinceDay: String,
         state: inout IngestState,
         newKeys: inout [SeenKeyRecord],
-        changedDays: inout Set<String>
+        changedDays: inout Set<String>,
+        titles: inout [String: String]
     ) -> Int {
         guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return offset }
         defer { try? handle.close() }
@@ -219,9 +250,22 @@ actor ConversationService {
         // day it was bucketed into.
         let calendar = Calendar(identifier: .gregorian)
 
+        // projects/<folder>/<session>.jsonl, or projects/<folder>/<session>/subagents/agent-….jsonl.
+        let components = fileURL.resolvingSymlinksInPath().pathComponents
+        let projectFolder = components.count > projectsDepth + 1 ? components[projectsDepth] : nil
+        let isSubagent = components.contains("subagents")
+
         for lineSlice in block.split(separator: 0x0A, omittingEmptySubsequences: true) {
-            guard let entry = try? decoder.decode(ParsedEntry.self, from: Data(lineSlice)),
-                  let usage = entry.message?.usage,
+            guard let entry = try? decoder.decode(ParsedEntry.self, from: Data(lineSlice)) else { continue }
+
+            // The session's name. A subagent's log carries its parent's sessionId but its own name.
+            if entry.type == "custom-title", !isSubagent,
+               let sessionId = entry.sessionId, let title = entry.customTitle, !title.isEmpty {
+                titles[sessionId] = title
+                continue
+            }
+
+            guard let usage = entry.message?.usage,
                   let timestamp = entry.timestamp,
                   let date = isoFormatter.date(from: timestamp) else {
                 continue
@@ -235,7 +279,7 @@ actor ConversationService {
             // Ignore entries older than the rolling window (relevant only on a first/full pass).
             if day < sinceDay { continue }
 
-            // Deduplicate using messageId + requestId (only when both are present), matching ccusage.
+            // Each message once. Its usage repeats on every line of it.
             if let key = entry.dedupeKey {
                 if state.seenKeys.contains(key) { continue }
                 state.seenKeys.insert(key)
@@ -247,6 +291,10 @@ actor ConversationService {
             let cacheCreate = usage.cacheCreationInputTokens ?? 0
             let cacheCreate1h = usage.cacheCreation1hTokens
             let cacheRead = usage.cacheReadInputTokens ?? 0
+            let asIf = HostedPrices.isLocal(model)
+                ? hostedPrices.asIfCosts(day: day, input: input, cacheCreation: cacheCreate,
+                                         cacheRead: cacheRead, output: output)
+                : [:]
 
             var models = state.dayModels[day] ?? [:]
             var totals = models[model] ?? ModelTokenTotals()
@@ -255,6 +303,8 @@ actor ConversationService {
             totals.cacheCreationTokens += cacheCreate
             totals.cacheCreation1hTokens += cacheCreate1h
             totals.cacheReadTokens += cacheRead
+            totals.turns += 1
+            totals.asIf.merge(asIf, uniquingKeysWith: +)
             models[model] = totals
             state.dayModels[day] = models
 
@@ -272,6 +322,7 @@ actor ConversationService {
             var sessions = state.daySessions[day] ?? [:]
             var session = sessions[sessionId] ?? SessionTokenTotals()
             if let cwd = entry.cwd, !cwd.isEmpty { session.projectPath = cwd }
+            if let projectFolder { session.projectFolder = projectFolder }
             if timestamp > session.lastActivity { session.lastActivity = timestamp }
             var sessionModel = session.perModel[model] ?? ModelTokenTotals()
             sessionModel.inputTokens += input
@@ -279,6 +330,8 @@ actor ConversationService {
             sessionModel.cacheCreationTokens += cacheCreate
             sessionModel.cacheCreation1hTokens += cacheCreate1h
             sessionModel.cacheReadTokens += cacheRead
+            sessionModel.turns += 1
+            sessionModel.asIf.merge(asIf, uniquingKeysWith: +)
             session.perModel[model] = sessionModel
             sessions[sessionId] = session
             state.daySessions[day] = sessions
@@ -351,27 +404,26 @@ private struct CacheCreationBreakdown: Decodable {
 
 /// Extended entry type for full parsing with session and model info.
 private struct ParsedEntry: Decodable {
+    let type: String?
+    let customTitle: String?
     let timestamp: String?
     let sessionId: String?
     let cwd: String?
-    let requestId: String?
     let message: ParsedMessageContent?
 
-    /// Unique key for deduplication (messageId + requestId).
-    /// Returns nil if either is missing - entries without both IDs are never deduplicated.
-    /// This matches ccusage behavior exactly.
-    var dedupeKey: String? {
-        guard let msgId = message?.id, let reqId = requestId else {
-            return nil
-        }
-        return "\(msgId):\(reqId)"
-    }
+    /// Unique key for deduplication: the message id alone, nil without one.
+    ///
+    /// ccusage pairs it with requestId, but local servers send none, and then every repeated line
+    /// of a message counted again. message.id is unique on its own: in a week of this Mac's logs
+    /// (47,946 ids) none had two request ids, so Claude's totals are unchanged.
+    var dedupeKey: String? { message?.id }
 
     enum CodingKeys: String, CodingKey {
+        case type
+        case customTitle
         case timestamp
         case sessionId
         case cwd
-        case requestId
         case message
     }
 }

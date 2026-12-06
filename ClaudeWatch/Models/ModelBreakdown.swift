@@ -12,7 +12,12 @@ final class ModelUsage {
     /// Defaulted for lightweight migration of stores written before this field existed.
     var cacheCreation1hTokens: Int = 0
     var cacheReadTokens: Int
+    /// Real spend. Zero for a local model: its work was never billed.
     var cost: Double
+    /// Messages, each message.id once. Zero on rows written before turns were counted.
+    var turns: Int = 0
+    /// For a local model: what its work would have cost on each model in hosted.json, by id.
+    var asIfCosts: [String: Double] = [:]
 
     var dailyUsage: DailyUsage?
 

@@ -21,10 +21,12 @@ actor CCUsageService {
     /// - Parameters:
     ///   - claudeDirectory: root to read logs from; overridable for tests.
     ///   - pricingService: overridable so tests can supply a fixed pricing table.
-    init(claudeDirectory: URL? = nil, pricingService: PricingService? = nil) {
+    ///   - hostedPrices: the as-if price table; overridable so tests can fix its rows.
+    init(claudeDirectory: URL? = nil, pricingService: PricingService? = nil, hostedPrices: HostedPrices = .bundled) {
         self.conversationService = ConversationService(
             claudeDirectory: claudeDirectory,
-            pricingService: pricingService ?? PricingService()
+            pricingService: pricingService ?? PricingService(),
+            hostedPrices: hostedPrices
         )
     }
 

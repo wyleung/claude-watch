@@ -33,6 +33,21 @@ final class IngestTestHarness {
         )
     ]
 
+    /// As-if prices per million tokens, round enough to work out by hand. "big" has a long-prompt
+    /// tier, as Haiku 5.5 does; "plain" has no cache-write price, as Qwen3 Coder Next, and a
+    /// second row from 2026-06-01, as a re-read price would add.
+    static let testHostedPrices = try! HostedPrices(json: Data("""
+    {"rows": [
+      {"model": "big", "name": "Big", "provider": "Test", "validFrom": "2026-01-01", "readOn": "2026-01-01",
+       "source": "test", "input": 1.0, "cacheWrite5m": 2.0, "cacheRead": 0.5, "output": 10.0,
+       "above": {"promptTokens": 100000, "input": 3.0, "cacheWrite5m": 6.0, "cacheRead": 1.5, "output": 30.0}},
+      {"model": "plain", "name": "Plain", "provider": "Test", "validFrom": "2026-01-01", "readOn": "2026-01-01",
+       "source": "test", "input": 1.0, "cacheRead": 0.25, "output": 4.0},
+      {"model": "plain", "name": "Plain", "provider": "Test", "validFrom": "2026-06-01", "readOn": "2026-06-01",
+       "source": "test", "input": 2.0, "cacheRead": 0.5, "output": 8.0}
+    ]}
+    """.utf8))
+
     init() throws {
         claudeRoot = URL(fileURLWithPath: NSTemporaryDirectory())
             .appending(path: "claude-watch-tests-\(UUID().uuidString)")
@@ -50,7 +65,8 @@ final class IngestTestHarness {
         polling = PollingService(
             ccUsageService: CCUsageService(
                 claudeDirectory: claudeRoot,
-                pricingService: PricingService(fixedPricing: Self.testPricing)
+                pricingService: PricingService(fixedPricing: Self.testPricing),
+                hostedPrices: Self.testHostedPrices
             ),
             modelContainer: container,
             snapshotsEnabled: false
@@ -74,7 +90,7 @@ final class IngestTestHarness {
         sessionId: String = "session-1",
         cwd: String = "/tmp/project-alpha",
         messageId: String = UUID().uuidString,
-        requestId: String = UUID().uuidString,
+        requestId: String? = UUID().uuidString,
         input: Int = 0,
         output: Int = 0,
         cacheCreation: Int = 0,
@@ -87,15 +103,21 @@ final class IngestTestHarness {
         let message = """
         {"id":"\(messageId)","model":"\(model ?? testModel)","usage":\(usage)}
         """
+        // Local models served through Splash leave requestId out, so a nil drops the key entirely.
+        let request = requestId.map { #","requestId":"\#($0)""# } ?? ""
         return """
-        {"timestamp":"\(day)T\(time)Z","sessionId":"\(sessionId)","cwd":"\(cwd)",\
-        "requestId":"\(requestId)","message":\(message)}
+        {"timestamp":"\(day)T\(time)Z","sessionId":"\(sessionId)","cwd":"\(cwd)"\
+        \(request),"message":\(message)}
         """
     }
 
     /// Writes lines to a log file, replacing it or appending as Claude Code would.
     func writeLog(_ name: String, lines: [String], append: Bool = false) throws {
         let url = projectsDir.appending(path: name)
+        // A name may hold a project folder and a subagents folder, as Claude Code lays them out.
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
         let body = lines.joined(separator: "\n") + "\n"
         if append, let handle = try? FileHandle(forWritingTo: url) {
             defer { try? handle.close() }
