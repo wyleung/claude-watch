@@ -166,6 +166,9 @@ final class LocalModelTests: XCTestCase {
             title("tb-7-login-push"),
             IngestTestHarness.entry(day: first, sessionId: "s", cwd: "/Users/x/code/Ultreia", input: 10),
         ])
+        await harness.polling.pollNow()
+        // In a pass of its own, so the subagent's name is read after its parent's whatever order
+        // the directory lists them in.
         try harness.writeLog("-Users-x-code-Ultreia/s/subagents/agent-1.jsonl", lines: [
             title("a-subagent-name"),
             IngestTestHarness.entry(day: first, sessionId: "s", input: 5),
