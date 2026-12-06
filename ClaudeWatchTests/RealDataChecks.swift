@@ -8,6 +8,7 @@ import AppKit
 /// the logs; every store they write is in memory or a copy given to them.
 ///
 ///     TEST_RUNNER_TZ=UTC TEST_RUNNER_CW1_CLAUDE_DIR=~/.claude TEST_RUNNER_CW1_SPLIT_OUT=<file> \
+///       TEST_RUNNER_CW1_PROJECT=<part of a project folder's name> \
 ///       xcodebuild test … -only-testing:ClaudeWatchTests/RealDataChecks/testWriteTheRealLogsSplit
 ///     TEST_RUNNER_CW1_CLAUDE_DIR=~/.claude TEST_RUNNER_CW1_STORE_COPY=<copy of the store> \
 ///       xcodebuild test … -only-testing:ClaudeWatchTests/RealDataChecks/testAStoreCopyOpensAndIsRecountedOnce
@@ -33,10 +34,10 @@ final class RealDataChecks: XCTestCase {
     }
 
     /// The Claude-against-local split of the real logs per UTC day, for the project folders whose
-    /// name holds "Ultreia", in token-split.py's field names: what compare-token-split.py reads.
+    /// name holds CW1_PROJECT, in token-split.py's field names: what compare-token-split.py reads.
     func testWriteTheRealLogsSplit() async throws {
-        guard let dir = env["CW1_CLAUDE_DIR"], let out = env["CW1_SPLIT_OUT"] else {
-            throw XCTSkip("set CW1_CLAUDE_DIR and CW1_SPLIT_OUT")
+        guard let dir = env["CW1_CLAUDE_DIR"], let out = env["CW1_SPLIT_OUT"], let project = env["CW1_PROJECT"] else {
+            throw XCTSkip("set CW1_CLAUDE_DIR, CW1_SPLIT_OUT and CW1_PROJECT")
         }
         XCTAssertEqual(TimeZone.current.secondsFromGMT(), 0, "run with TZ=UTC: token-split.py's days are UTC days")
 
@@ -49,7 +50,7 @@ final class RealDataChecks: XCTestCase {
 
         var rows: [String: [String: Int]] = [:]
         for day in try container.mainContext.fetch(FetchDescriptor<DailyUsage>()) {
-            for s in day.sessions where (s.projectFolder ?? "").contains("Ultreia") {
+            for s in day.sessions where (s.projectFolder ?? "").contains(project) {
                 let parts: [(String, [Int])] = [
                     ("claude", [s.turns - s.localTurns, s.inputTokens - s.localInputTokens,
                                 s.outputTokens - s.localOutputTokens,

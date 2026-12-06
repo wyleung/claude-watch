@@ -3,7 +3,7 @@ import Foundation
 /// What hosted models would have charged for work a local model did: an estimate, never spend.
 ///
 /// `Resources/hosted.json` is a word-for-word copy of `prices/hosted.json` in wyleung/tokenbank
-/// (TB-9), the table tokenbank and Ultreia (ULT-143) price local work from, so the three agree.
+/// (TB-9), the table tokenbank prices local work from, so the two agree.
 /// Copy it again when tokenbank adds a row. Rows are never changed: a new price is a new row with
 /// its own `validFrom`, so an entry priced at ingest by the row valid on its day stays right.
 struct HostedPrice: Decodable, Sendable {

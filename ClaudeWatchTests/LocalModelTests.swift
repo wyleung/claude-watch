@@ -162,33 +162,33 @@ final class LocalModelTests: XCTestCase {
         let harness = try IngestTestHarness()
         let first = IngestTestHarness.recentDay(daysAgo: 2), second = IngestTestHarness.recentDay(daysAgo: 1)
         let title = { (name: String) in #"{"type":"custom-title","customTitle":"\#(name)","sessionId":"s"}"# }
-        try harness.writeLog("-Users-x-code-Ultreia/s.jsonl", lines: [
+        try harness.writeLog("-Users-x-code-shop/s.jsonl", lines: [
             title("tb-7-login-push"),
-            IngestTestHarness.entry(day: first, sessionId: "s", cwd: "/Users/x/code/Ultreia", input: 10),
+            IngestTestHarness.entry(day: first, sessionId: "s", cwd: "/Users/x/code/shop", input: 10),
         ])
         await harness.polling.pollNow()
         // In a pass of its own, so the subagent's name is read after its parent's whatever order
         // the directory lists them in.
-        try harness.writeLog("-Users-x-code-Ultreia/s/subagents/agent-1.jsonl", lines: [
+        try harness.writeLog("-Users-x-code-shop/s/subagents/agent-1.jsonl", lines: [
             title("a-subagent-name"),
             IngestTestHarness.entry(day: first, sessionId: "s", input: 5),
         ])
         await harness.polling.pollNow()
 
         let row = try XCTUnwrap(harness.day(first)?.sessions.first)
-        XCTAssertEqual(row.projectFolder, "-Users-x-code-Ultreia")
+        XCTAssertEqual(row.projectFolder, "-Users-x-code-shop")
         XCTAssertEqual(row.title, "tb-7-login-push", "a subagent's own name is not its parent's")
         XCTAssertEqual(row.displayName, "tb-7-login-push")
         XCTAssertEqual(row.turns, 2)
 
         // A later day's bytes hold no title line: the name is the session's, not the day's.
-        try harness.writeLog("-Users-x-code-Ultreia/s.jsonl", lines: [
+        try harness.writeLog("-Users-x-code-shop/s.jsonl", lines: [
             IngestTestHarness.entry(day: second, sessionId: "s", input: 10),
         ], append: true)
         await harness.polling.pollNow()
         XCTAssertEqual(try harness.day(second)?.sessions.first?.title, "tb-7-login-push")
 
-        try harness.writeLog("-Users-x-code-Ultreia/s.jsonl", lines: [title("renamed")], append: true)
+        try harness.writeLog("-Users-x-code-shop/s.jsonl", lines: [title("renamed")], append: true)
         await harness.polling.pollNow()
         XCTAssertEqual(try harness.day(first)?.sessions.first?.title, "renamed", "a rename reaches every day")
         XCTAssertEqual(try harness.day(second)?.sessions.first?.title, "renamed")
