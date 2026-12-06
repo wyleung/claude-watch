@@ -281,8 +281,9 @@ final class PollingService {
             )
             let existing = try context.fetch(descriptor).first
 
-            if isRebuild, let existing, total < existing.totalTokens, !existing.hasLocalRowsCountedPerLine {
-                continue
+            if isRebuild, let existing, total < existing.totalTokens {
+                let claude = models.filter { !HostedPrices.isLocal($0.modelName) }.reduce(0) { $0 + $1.totalTokens }
+                if !existing.mayBeLowered(byRecountWithClaudeTokens: claude) { continue }
             }
 
             let usage: DailyUsage

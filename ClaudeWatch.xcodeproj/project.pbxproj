@@ -50,6 +50,7 @@
 		D6240AE826993DE2344068EF /* ConversationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A203B735E55C3F9998A99D1 /* ConversationService.swift */; };
 		D7177BF1A13313508120243F /* Constants.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12272517218663DC3ED709CD /* Constants.swift */; };
 		DD05E63C7D61BFCB13E99ACB /* IngestTestHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A79A8C89DF90A164F891FAD /* IngestTestHarness.swift */; };
+		DE5585AA960EA89D7488484B /* RealDataChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9144A05F63C3C8573B85FC94 /* RealDataChecks.swift */; };
 		DF9B860AB1F874750FA742E8 /* HourlyBreakdownChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91D707A971141C1799A238AC /* HourlyBreakdownChart.swift */; };
 		E9A2CB3248AE18AEB2B92D72 /* PricingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DB7285CD4BDDE6EE47D19DF /* PricingService.swift */; };
 		F50EE99AF47C38691937BBE1 /* DayPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90D7529E3B3B2AF98A4AA2E0 /* DayPickerView.swift */; };
@@ -96,6 +97,7 @@
 		78A629143FD30A3B88595922 /* BackupLocation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupLocation.swift; sourceTree = "<group>"; };
 		89FCAA419899169E14080F49 /* LoginItemService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginItemService.swift; sourceTree = "<group>"; };
 		90D7529E3B3B2AF98A4AA2E0 /* DayPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayPickerView.swift; sourceTree = "<group>"; };
+		9144A05F63C3C8573B85FC94 /* RealDataChecks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealDataChecks.swift; sourceTree = "<group>"; };
 		91D707A971141C1799A238AC /* HourlyBreakdownChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HourlyBreakdownChart.swift; sourceTree = "<group>"; };
 		94BD7B802D33E227F49687C3 /* ModelBreakdownChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelBreakdownChart.swift; sourceTree = "<group>"; };
 		9BE1C27BCADBB51106603DD9 /* StorageMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageMode.swift; sourceTree = "<group>"; };
@@ -162,6 +164,7 @@
 				58CE1464B1C78B77B2EC580B /* IngestAccuracyTests.swift */,
 				0A79A8C89DF90A164F891FAD /* IngestTestHarness.swift */,
 				70DDFDFE4FD8BA2EE1B9190B /* LocalModelTests.swift */,
+				9144A05F63C3C8573B85FC94 /* RealDataChecks.swift */,
 				3636BDFF38E2141F47D272F9 /* SettingsLayoutTests.swift */,
 			);
 			path = ClaudeWatchTests;
@@ -398,6 +401,7 @@
 				6F4C19A141366B9BAB0E08E2 /* IngestAccuracyTests.swift in Sources */,
 				DD05E63C7D61BFCB13E99ACB /* IngestTestHarness.swift in Sources */,
 				3A201E6DEBEF17FABA929268 /* LocalModelTests.swift in Sources */,
+				DE5585AA960EA89D7488484B /* RealDataChecks.swift in Sources */,
 				89A49716BD21C0676787131B /* SettingsLayoutTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

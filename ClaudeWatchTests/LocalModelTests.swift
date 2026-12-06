@@ -200,6 +200,7 @@ final class LocalModelTests: XCTestCase {
         let harness = try IngestTestHarness()
         let day = IngestTestHarness.recentDay(daysAgo: 1), claudeDay = IngestTestHarness.recentDay(daysAgo: 2)
         let newLocalDay = IngestTestHarness.recentDay(daysAgo: 3)
+        let partialDay = IngestTestHarness.recentDay(daysAgo: 4)
         let line = IngestTestHarness.entry(
             day: day, model: Self.localModel, messageId: "msg_local_1", requestId: nil,
             input: 100, output: 10, cacheRead: 1000
@@ -208,6 +209,9 @@ final class LocalModelTests: XCTestCase {
             line, line, line,
             IngestTestHarness.entry(day: claudeDay, input: 1000),
             IngestTestHarness.entry(day: newLocalDay, model: Self.localModel, requestId: nil, input: 1000),
+            IngestTestHarness.entry(day: partialDay, model: Self.localModel, messageId: "msg_p", requestId: nil, input: 100),
+            IngestTestHarness.entry(day: partialDay, model: Self.localModel, messageId: "msg_p", requestId: nil, input: 100),
+            IngestTestHarness.entry(day: partialDay, input: 1000),
         ])
 
         // The store as the previous build left it: the local message counted once per line and
@@ -217,6 +221,13 @@ final class LocalModelTests: XCTestCase {
         // A local day already counted per message (it has turns) whose other logs are gone.
         try harness.seedStoredDay(newLocalDay, totalTokens: 5000, cost: 0, model: Self.localModel)
             .modelBreakdowns.first?.turns = 4
+        // Counted per line too, but most of its Claude logs are gone: 5000 stored, 1000 on disk.
+        let partial = try harness.seedStoredDay(partialDay, totalTokens: 200, cost: 0.01, model: Self.localModel)
+        partial.modelBreakdowns.append(ModelUsage(
+            modelName: IngestTestHarness.testModel, inputTokens: 5000, outputTokens: 0,
+            cacheCreationTokens: 0, cacheReadTokens: 0, cost: 5
+        ))
+        partial.totalTokens = 5200
         let path = harness.projectsDir.appending(path: "s.jsonl").path
         let attributes = try FileManager.default.attributesOfItem(atPath: path)
         let size = try XCTUnwrap(attributes[.size] as? Int)
@@ -234,6 +245,8 @@ final class LocalModelTests: XCTestCase {
         XCTAssertEqual(recounted.modelBreakdowns.first?.turns, 1)
         XCTAssertEqual(try harness.day(claudeDay)?.totalTokens, 5000, "a day the logs only partly cover is kept")
         XCTAssertEqual(try harness.day(newLocalDay)?.totalTokens, 5000, "and so is a local day counted per message")
+        XCTAssertEqual(try harness.day(partialDay)?.totalTokens, 5200,
+                       "a day counted per line is kept when its Claude part would come back smaller")
         XCTAssertTrue(try harness.cursors().allSatisfy { $0.ingestVersion == ParsedFileCursor.currentIngestVersion })
 
         // Once is enough: the next pass is incremental again and leaves both days as they are.

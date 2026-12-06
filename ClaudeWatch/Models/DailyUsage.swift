@@ -24,10 +24,20 @@ final class DailyUsage {
     var hourlyBreakdowns: [HourlyUsage]
 
     /// Written before CW-1, when a local model's message counted once per line and was priced
-    /// at Sonnet rates as spend. A recount may lower such a day, which a rebuild otherwise never
-    /// does: its logs are all still on disk, since local models first ran on 2026-11-30.
+    /// at Sonnet rates as spend.
     var hasLocalRowsCountedPerLine: Bool {
         modelBreakdowns.contains { HostedPrices.isLocal($0.modelName) && $0.turns == 0 }
+    }
+
+    /// Whether a rebuild may replace this day with a recount that comes out lower. A rebuild
+    /// never lowers a day, since its logs may be partly gone and the store is then the only
+    /// record. The one exception is a day whose local rows were counted per line, and only when
+    /// its Claude part recounts at least as large as stored: then the logs hold all of Claude's
+    /// work, and what the recount takes away is the over-count alone.
+    func mayBeLowered(byRecountWithClaudeTokens claudeTokens: Int) -> Bool {
+        let storedClaude = modelBreakdowns.filter { !HostedPrices.isLocal($0.modelName) }
+            .reduce(0) { $0 + $1.inputTokens + $1.outputTokens + $1.cacheCreationTokens + $1.cacheReadTokens }
+        return hasLocalRowsCountedPerLine && claudeTokens >= storedClaude
     }
 
     init(date: String, inputTokens: Int, outputTokens: Int,
