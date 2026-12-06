@@ -99,8 +99,8 @@ struct SessionBreakdownView: View {
                     .lineLimit(1)
                 Spacer()
                 // Real spend and the local estimate side by side, never summed.
-                if local.turns > 0 {
-                    Text("local ~\(Formatters.formatCost(session.split.asIfCost)) as if \(UsageSplit.referenceName(reference))")
+                if local.hasWork {
+                    Text("local \(session.split.asIfLabel) as if \(UsageSplit.referenceName(reference))")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -108,15 +108,16 @@ struct SessionBreakdownView: View {
                     .font(.callout.monospacedDigit())
             }
 
-            if claude.turns > 0 {
-                sideLine("Claude", [
-                    ("turns", claude.turns), ("out", claude.output),
+            // A side with tokens and no turns was stored before turns were counted: shown, as "–".
+            if claude.hasWork {
+                sideLine("Claude", claude.turnsLabel, [
+                    ("out", claude.output),
                     ("all but cache reads", claude.withoutCacheReads), ("cache reads", claude.cacheReads),
                 ])
             }
-            if local.turns > 0 {
-                sideLine("Local", [
-                    ("turns", local.turns), ("in", session.localInput), ("cache write", session.localCacheWrite),
+            if local.hasWork {
+                sideLine("Local", local.turnsLabel, [
+                    ("in", session.localInput), ("cache write", session.localCacheWrite),
                     ("cache read", session.localCacheRead), ("out", session.localOutput),
                 ])
             }
@@ -136,9 +137,13 @@ struct SessionBreakdownView: View {
         .padding(.vertical, 4)
     }
 
-    private func sideLine(_ side: String, _ items: [(String, Int)]) -> some View {
+    private func sideLine(_ side: String, _ turns: String, _ items: [(String, Int)]) -> some View {
         HStack(spacing: 12) {
             Text(side).foregroundStyle(.tertiary).frame(width: 44, alignment: .leading)
+            HStack(spacing: 2) {
+                Text("turns").foregroundStyle(.tertiary)
+                Text(turns)
+            }
             ForEach(items.indices, id: \.self) { i in
                 HStack(spacing: 2) {
                     Text(items[i].0).foregroundStyle(.tertiary)

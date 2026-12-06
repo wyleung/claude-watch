@@ -5,7 +5,9 @@ import Foundation
 /// `Resources/hosted.json` is a word-for-word copy of `prices/hosted.json` in wyleung/tokenbank
 /// (TB-9), the table tokenbank prices local work from, so the two agree.
 /// Copy it again when tokenbank adds a row. Rows are never changed: a new price is a new row with
-/// its own `validFrom`, so an entry priced at ingest by the row valid on its day stays right.
+/// its own `validFrom`, so an entry priced at ingest by the row valid on its day stays right. A new
+/// *model* is another matter: stored days were priced without it, so bump
+/// `ParsedFileCursor.currentIngestVersion` with the copy; days whose logs are gone show "n/a" for it.
 struct HostedPrice: Decodable, Sendable {
     struct Rates: Decodable, Sendable {
         let input: Double

@@ -10,11 +10,30 @@ struct UsageSplit: Equatable {
         /// Every token except cache reads: input, cache writes and output.
         var withoutCacheReads = 0
         var cacheReads = 0
+        /// Some of it was stored before turns were counted: its count is unknown, not 0.
+        var turnsMissing = false
+
+        init() {}
+
+        /// One stored row. Tokens without turns were stored before turns were counted.
+        init(turns: Int, output: Int, withoutCacheReads: Int, cacheReads: Int) {
+            self.turns = turns
+            self.output = output
+            self.withoutCacheReads = withoutCacheReads
+            self.cacheReads = cacheReads
+            turnsMissing = turns == 0 && withoutCacheReads + cacheReads > 0
+        }
+
+        var hasWork: Bool { withoutCacheReads + cacheReads > 0 }
+        var turnsLabel: String { turnsMissing ? "–" : Formatters.formatTokenCount(turns) }
     }
 
     var claude = Side()
     var local = Side()
     var asIfCost = 0.0
+    /// Some local work was priced before the table had the reference model: no estimate, not $0.
+    var asIfMissing = false
+    var asIfLabel: String { asIfMissing ? "n/a" : "~" + Formatters.formatCost(asIfCost) }
 
     init() {}
 
@@ -28,7 +47,7 @@ struct UsageSplit: Equatable {
             )
             if HostedPrices.isLocal(model.modelName) {
                 local.add(side)
-                asIfCost += model.asIfCosts[reference] ?? 0
+                addAsIf(model.asIfCosts[reference], for: side)
             } else {
                 claude.add(side)
             }
@@ -50,8 +69,12 @@ struct UsageSplit: Equatable {
                 withoutCacheReads: s.inputTokens + s.cacheCreationTokens + s.outputTokens - local.withoutCacheReads,
                 cacheReads: s.cacheReadTokens - local.cacheReads
             ))
-            asIfCost += s.asIfCosts[reference] ?? 0
+            addAsIf(s.asIfCosts[reference], for: local)
         }
+    }
+
+    private mutating func addAsIf(_ cost: Double?, for local: Side) {
+        if let cost { asIfCost += cost } else if local.hasWork { asIfMissing = true }
     }
 
     /// The display name of a model in hosted.json, for "as if Sonnet 5.5".
@@ -66,5 +89,6 @@ extension UsageSplit.Side {
         output += other.output
         withoutCacheReads += other.withoutCacheReads
         cacheReads += other.cacheReads
+        turnsMissing = turnsMissing || other.turnsMissing
     }
 }

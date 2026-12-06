@@ -12,14 +12,14 @@ struct SplitGridView: View {
                 ForEach(columns.indices, id: \.self) { Text(columns[$0].title) }
             }
             .foregroundStyle(.secondary)
-            row("Turns", \.turns)
-            row("Output", \.output)
-            row("Excl. cache reads", \.withoutCacheReads)
-            row("Cache reads", \.cacheReads)
+            row("Turns") { $0.turnsLabel }
+            row("Output") { Formatters.formatTokenCount($0.output) }
+            row("Excl. cache reads") { Formatters.formatTokenCount($0.withoutCacheReads) }
+            row("Cache reads") { Formatters.formatTokenCount($0.cacheReads) }
             GridRow {
                 Text("As if \(UsageSplit.referenceName(reference))")
                 ForEach(columns.indices, id: \.self) {
-                    Text("~" + Formatters.formatCost(columns[$0].split.asIfCost))
+                    Text(columns[$0].split.asIfLabel)
                 }
             }
             .foregroundStyle(.secondary)
@@ -31,13 +31,11 @@ struct SplitGridView: View {
         .minimumScaleFactor(0.75)
     }
 
-    private func row(_ label: String, _ field: KeyPath<UsageSplit.Side, Int>) -> some View {
+    private func row(_ label: String, _ cell: @escaping (UsageSplit.Side) -> String) -> some View {
         GridRow {
             Text(label)
             ForEach(columns.indices, id: \.self) {
-                let split = columns[$0].split
-                Text(Formatters.formatTokenCount(split.claude[keyPath: field])
-                     + " : " + Formatters.formatTokenCount(split.local[keyPath: field]))
+                Text(cell(columns[$0].split.claude) + " : " + cell(columns[$0].split.local))
             }
         }
     }

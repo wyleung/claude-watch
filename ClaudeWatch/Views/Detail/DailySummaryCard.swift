@@ -22,8 +22,9 @@ struct DailySummaryCard: View {
                     Text(Formatters.formatCost(usage.totalCost))
                         .font(.system(size: 32, weight: .semibold, design: .rounded))
                     // Side by side with spend, never added to it.
-                    if split.local.turns > 0 {
-                        Text("Local as if \(UsageSplit.referenceName(reference)): ~\(Formatters.formatCost(split.asIfCost)), an estimate")
+                    if split.local.hasWork {
+                        Text("Local as if \(UsageSplit.referenceName(reference)): \(split.asIfLabel)"
+                             + (split.asIfMissing ? "" : ", an estimate"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Text(pricesRead)

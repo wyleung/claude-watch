@@ -135,6 +135,13 @@ final class RealDataChecks: XCTestCase {
                        width: 280, to: URL(fileURLWithPath: shots).appending(path: "cw1-popover.png"))
             try render(DayDetailView(usage: today), container: container,
                        width: 900, to: URL(fileURLWithPath: shots).appending(path: "cw1-day-\(today.date).png"))
+            // Older days by choice (CW1_SHOT_DAYS=2026-09-15,2026-10-21): one stored before turns
+            // were counted, one with worktrees to fold.
+            for date in (env["CW1_SHOT_DAYS"] ?? "").split(separator: ",").map(String.init) {
+                let day = try XCTUnwrap(context.fetch(FetchDescriptor<DailyUsage>(predicate: #Predicate { $0.date == date })).first)
+                try render(DayDetailView(usage: day), container: container,
+                           width: 900, to: URL(fileURLWithPath: shots).appending(path: "cw1-day-\(date).png"))
+            }
         }
     }
 

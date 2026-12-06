@@ -41,6 +41,81 @@ final class LocalModelTests: XCTestCase {
         XCTAssertEqual(stored.totalCost, 1.0, accuracy: 1e-9, "the day's spend is Claude's alone ($1 per 1000 input)")
     }
 
+    /// The key is message.id alone: a message whose lines carry two request ids is one message.
+    func testOneMessageWithTwoRequestIdsCountsOnce() async throws {
+        let harness = try IngestTestHarness()
+        let day = IngestTestHarness.recentDay()
+        try harness.writeLog("s.jsonl", lines: [
+            IngestTestHarness.entry(day: day, messageId: "msg_1", requestId: "req_a", input: 1000),
+            IngestTestHarness.entry(day: day, messageId: "msg_1", requestId: "req_b", input: 1000),
+        ])
+        await harness.polling.pollNow()
+
+        let stored = try XCTUnwrap(harness.day(day))
+        XCTAssertEqual(stored.totalTokens, 1000)
+        XCTAssertEqual(stored.modelBreakdowns.first?.turns, 1)
+    }
+
+    /// Local is decided by the name alone: one that doesn't start with "claude" is local, so a
+    /// missing name, or a provider's id for a Claude model, is never counted as spend.
+    func testAModelNotNamedClaudeIsLocalWhateverItIs() async throws {
+        let harness = try IngestTestHarness()
+        let day = IngestTestHarness.recentDay()
+        let unnamed = IngestTestHarness.entry(day: day, sessionId: "s", input: 1000)
+            .replacingOccurrences(of: #""model":"\#(IngestTestHarness.testModel)","#, with: "")
+        XCTAssertFalse(unnamed.contains("model"))
+        try harness.writeLog("s.jsonl", lines: [
+            unnamed,
+            IngestTestHarness.entry(day: day, model: "us.anthropic.claude-sonnet-5-5-v1:0", sessionId: "s", input: 1000),
+        ])
+        await harness.polling.pollNow()
+
+        let stored = try XCTUnwrap(harness.day(day))
+        XCTAssertEqual(Set(stored.modelBreakdowns.map(\.modelName)), ["unknown", "us.anthropic.claude-sonnet-5-5-v1:0"])
+        XCTAssertEqual(stored.totalCost, 0)
+        let session = try XCTUnwrap(stored.sessions.first)
+        XCTAssertEqual(session.localTurns, 2)
+        XCTAssertEqual(session.totalCost, 0)
+    }
+
+    /// Days stored before turns were counted have tokens and no turns, and a local part priced
+    /// before the table had the reference model has no estimate for it: both read as not
+    /// recorded, never as 0.
+    func testWhatWasNotRecordedReadsSoAndNotAsZero() throws {
+        let harness = try IngestTestHarness()
+        let old = try harness.seedStoredDay("2026-03-01", totalTokens: 5000)
+        let counted = try harness.seedStoredDay("2026-03-02", totalTokens: 100)
+        counted.modelBreakdowns.first?.turns = 1
+        let local = try harness.seedStoredDay("2026-03-03", totalTokens: 200, model: Self.localModel)
+        local.modelBreakdowns.first?.turns = 2
+        local.modelBreakdowns.first?.asIfCosts = ["plain": 0.5]
+
+        XCTAssertEqual(UsageSplit(days: [old], reference: "plain").claude.turnsLabel, "–")
+        XCTAssertEqual(UsageSplit(days: [old, counted], reference: "plain").claude.turnsLabel, "–",
+                       "a count with a day missing is unknown too")
+        XCTAssertEqual(UsageSplit(days: [counted], reference: "plain").claude.turnsLabel, Formatters.formatTokenCount(1))
+        XCTAssertEqual(UsageSplit(days: [old], reference: "plain").local.turnsLabel, Formatters.formatTokenCount(0),
+                       "no local work at all is a real 0")
+        XCTAssertEqual(UsageSplit(days: [local], reference: "plain").asIfLabel, "~" + Formatters.formatCost(0.5))
+        XCTAssertEqual(UsageSplit(days: [local], reference: "big").asIfLabel, "n/a",
+                       "priced before the table had the model")
+        XCTAssertEqual(UsageSplit(days: [old], reference: "big").asIfLabel, "~" + Formatters.formatCost(0),
+                       "no local work: nothing to estimate")
+
+        let session = SessionUsage(sessionId: "s", inputTokens: 5000, outputTokens: 0, cacheCreationTokens: 0,
+                                   cacheReadTokens: 0, totalTokens: 5000, totalCost: 1, lastActivity: "",
+                                   modelsUsed: [], projectPath: nil)
+        harness.context.insert(session)
+        XCTAssertEqual(UsageSplit(sessions: [session], reference: "plain").claude.turnsLabel, "–")
+        session.turns = 1
+        session.localTurns = 1
+        session.localInputTokens = 100
+        XCTAssertEqual(UsageSplit(sessions: [session], reference: "plain").claude.turnsLabel, "–",
+                       "its Claude part has tokens and no turns")
+        XCTAssertEqual(UsageSplit(sessions: [session], reference: "plain").local.turnsLabel, Formatters.formatTokenCount(1))
+        XCTAssertEqual(UsageSplit(sessions: [session], reference: "plain").asIfLabel, "n/a")
+    }
+
     // MARK: - Turns and the split
 
     func testTurnsAndTheLocalPartAreCountedPerModelAndPerSession() async throws {
