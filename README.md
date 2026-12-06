@@ -31,7 +31,7 @@ That's it! No additional dependencies needed.
 
 #### Install Claude Watch
 
-Download the latest release from the [Releases](https://github.com/wlb-anthonyleung/claude-watch/releases) page, or build from source (see Developer section).
+Download the latest release from the [Releases](https://github.com/wyleung/claude-watch/releases) page, or build from source (see Developer section).
 
 ### Getting Started
 
@@ -122,7 +122,7 @@ ClaudeWatch/
 
 ```bash
 # Clone the repository
-git clone https://github.com/wlb-anthonyleung/claude-watch.git
+git clone https://github.com/wyleung/claude-watch.git
 cd claude-watch
 
 # Open in Xcode
